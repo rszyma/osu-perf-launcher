@@ -3,7 +3,11 @@
 set -eu
 
 info="nix/pkgs/osu-lazer-bin-patched/info.json"
-releases="$(curl -fsSL "https://api.github.com/repos/ppy/osu/releases")"
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  releases="$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/ppy/osu/releases")"
+else
+  releases="$(curl -fsSL "https://api.github.com/repos/ppy/osu/releases")"
+fi
 
 for releaseStream in $(jq -r 'keys[]' "$info"); do
   query=$(jq -r ".$releaseStream.query" "$info")
