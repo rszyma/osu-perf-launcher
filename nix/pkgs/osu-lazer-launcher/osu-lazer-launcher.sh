@@ -10,7 +10,7 @@
 #   ALSAFORCE_RATE=HZ                (e.g. 192000)
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128)
-#   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000; source build only)
+#   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
 # Without a terminal, the remembered picks are used. The audio device must
 # then be remembered (or set) and plugged in.
 
@@ -277,7 +277,7 @@ pick_buffer() {
     $((ALSAFORCE_PERIOD * 2)) $((ALSAFORCE_PERIOD * 3)) $((ALSAFORCE_PERIOD * 4))
 }
 
-# --- update rate (source build) ---------------------------------------------
+# --- update rate ------------------------------------------------------------
 
 # The most update frames per second; with an unlimited frame limiter, also draw
 # frames. The llm-perf-patches branch of osu-framework reads it, the release does
@@ -437,7 +437,7 @@ pick_rate
 pick_period
 # With osu's 10 ms period, osu's own buffer is the smallest that fits.
 [ -z "${ALSAFORCE_PERIOD:-}" ] || pick_buffer
-[ -z "$UPDATE_RATE_PICKER" ] || pick_update_rate
+pick_update_rate
 
 period="${ALSAFORCE_PERIOD:+$ALSAFORCE_PERIOD frames}"
 buffer="${ALSAFORCE_BUFFER:+$ALSAFORCE_BUFFER frames}"

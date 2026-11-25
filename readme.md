@@ -1,13 +1,13 @@
 # osu-perf-launcher
 
 A launcher for osu!lazer on Linux that cuts the audio latency of a sound card to 1-2 ms,
-and an optional osu!lazer build from source with performance patches.
+with an osu!lazer build from source with performance patches.
 
 ### Why does this exist?
 
 To let people experience what osu!lazer feels like at its best, on both the audio and the game side.
 The launcher cuts hit sound latency from about 20 ms to 1-2 ms of buffer.
-The [source build](#build-from-source-with-the-performance-patches) goes further, with patches to osu and osu-framework:
+The [source build](#the-source-build) goes further, with patches to osu and osu-framework:
 input reaches the game as soon as it arrives,
 hit sounds start without waiting for the next audio frame,
 gameplay makes almost no garbage (so no collection pauses within a map),
@@ -31,7 +31,6 @@ Outside contributors can be right too, and their work is worth listening to.
 The launcher runs osu!lazer with [alsaforce](https://github.com/rszyma/alsaforce),
 which forces the sample rate, period and buffer size of the sound card that osu opens.
 The game files are not modified.
-The default package runs the official release (from its AppImage), so it plays online as usual.
 
 By default, osu!lazer on Linux uses a 10 ms period (441 frames at 44100 Hz) and a 20 ms buffer for a sound card.
 This works on almost all hardware,
@@ -87,7 +86,7 @@ To skip a menu, set its variable:
 | `ALSAFORCE_RATE` | sample rate, in Hz | `192000` |
 | `ALSAFORCE_PERIOD` | period size, in frames | `64` |
 | `ALSAFORCE_BUFFER` | buffer size, in frames | `128` |
-| `OSU_FRAMEWORK_MAXIMUM_FPS` | update rate, in Hz (source build only) | `2000` |
+| `OSU_FRAMEWORK_MAXIMUM_FPS` | update rate, in Hz | `2000` |
 
 Some settings to start from:
 
@@ -104,15 +103,11 @@ See [1][measurements-1], [2][measurements-2] for context.
 [measurements-1]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4114578725
 [measurements-2]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4121944500
 
-### Build from source with the performance patches
+### The source build
 
-`osu-lazer-launcher-source` runs the same launcher with osu built from source,
+The launcher runs osu built from source,
 from the `llm-perf-patches` branches of [rszyma/osu](https://github.com/rszyma/osu/tree/llm-perf-patches)
 and [rszyma/osu-framework](https://github.com/rszyma/osu-framework/tree/llm-perf-patches).
-
-```sh
-nix run github:rszyma/osu-perf-launcher#osu-lazer-launcher-source
-```
 
 `flake.lock` pins the commits of both branches.
 Run `nix flake update osu-src osu-framework-src` to build newer commits,
@@ -128,7 +123,7 @@ Unset, it is 1000 Hz, as in the release. At 2000 Hz, each update frame takes new
 It is not an official build: no score submission, no multiplayer or spectating, no update checks and no crash reports.
 It uses the same osu data directory as the release.
 
-Both builds set `DOTNET_GCgen0size=0x10000000` (no gen0 garbage collections during a map). Set it to override.
+The launcher sets `DOTNET_GCgen0size=0x10000000` (no gen0 garbage collections during a map). Set it to override.
 
 ### History
 
