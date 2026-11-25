@@ -1,0 +1,63 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1776949667,
+        "narHash": "sha256-GMSVw35Q+294GlrTUKlx087E31z7KurReQ1YHSKp5iw=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "01fbdeef22b76df85ea168fbfe1bfd9e63681b30",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "osu-framework-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795551177,
+        "narHash": "sha256-yDz8JAyWjYipw9y/AQfR+WkIp5gPni8qL4gCPBwIWkE=",
+        "owner": "rszyma",
+        "repo": "osu-framework",
+        "rev": "27c23aa9789662dbe6296f18f6e199b0b4007f66",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rszyma",
+        "ref": "llm-perf-patches",
+        "repo": "osu-framework",
+        "type": "github"
+      }
+    },
+    "osu-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795549393,
+        "narHash": "sha256-yBinpn8k9B1KkUyV4gULJCeeJnZuB+BM+KT/eiVRwTQ=",
+        "owner": "rszyma",
+        "repo": "osu",
+        "rev": "f1b0fb00d485ebd565a9842cc5713459d8dc43f6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rszyma",
+        "ref": "llm-perf-patches",
+        "repo": "osu",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "osu-framework-src": "osu-framework-src",
+        "osu-src": "osu-src"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
