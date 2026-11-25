@@ -20,7 +20,7 @@
       "flake": false,
       "locked": {
         "lastModified": 1795551177,
-        "narHash": "sha256-yDz8JAyWjYipw9y/AQfR+WkIp5gPni8qL4gCPBwIWkE=",
+        "narHash": "sha256-pz/Cgykol9EwfPKFb0Aviq8cZ6UC7OeXGmbYkNafv98=",
         "owner": "rszyma",
         "repo": "osu-framework",
         "rev": "27c23aa9789662dbe6296f18f6e199b0b4007f66",
