@@ -1,12 +1,13 @@
-# osu-latency-tweaker
+# osu-perf-launcher
 
-A wrapper for official osu-lazer on Linux, that reduces the audio latency of ALSA devices to absolute minimum (1-2 ms).
+A launcher for osu!lazer on Linux that cuts the audio latency of a sound card to 1-2 ms,
+and an optional osu!lazer build from source with performance patches.
 
 ### Why does this exist?
 
 To let people experience what osu!lazer feels like at its best, on both the audio and the game side.
 The launcher cuts hit sound latency from about 20 ms to 1-2 ms of buffer.
-The [source build](#build-from-local-osu-and-osu-framework-branches) goes further, with patches to osu and osu-framework:
+The [source build](#build-from-source-with-the-performance-patches) goes further, with patches to osu and osu-framework:
 input reaches the game as soon as it arrives,
 hit sounds start without waiting for the next audio frame,
 gameplay makes almost no garbage (so no collection pauses within a map),
@@ -27,72 +28,78 @@ Outside contributors can be right too, and their work is worth listening to.
 
 ### How does this work?
 
-Without getting into details:
-it uses official osu-lazer appimage, extracts the files from the appimage, and finally patches the audio library file (libbass.so) used by osu to allow injecting custom audio initialization parameters.
+The launcher runs osu!lazer with [alsaforce](https://github.com/rszyma/alsaforce),
+which forces the sample rate, period and buffer size of the sound card that osu opens.
+The game files are not modified.
+The default package runs the official release (from its AppImage), so it plays online as usual.
 
-### But why is this needed?
+By default, osu!lazer on Linux uses a 10 ms period (441 frames at 44100 Hz) and a 20 ms buffer for a sound card.
+This works on almost all hardware,
+but most modern cards can go down to 128 frames (2.9 ms at 44100 Hz) or even fewer.
+osu! has `OSU_TEMP_TESTING_BASS_CONFIG_DEV_PERIOD` ([see this PR](https://github.com/ppy/osu-framework/pull/6724)),
+but it shows a warning on each launch, cannot set the sample rate, and keeps the buffer at 1 ms or more.
 
-osu-lazer on Linux currently sets latency to 10ms-equivalent of period size (which equals to 441 samples @ 44100 hz), and 882 buffer size (twice the period size), for total of 20ms.
-This is a "good default" meaning that it works on 99% of hardware.
-But it on most modern hardware it's usually possible to go down to 128 (~2.8 ms) or even 64 samples (~1.4 ms).
-
-When selected "Pipewire Server" in osu audio settings, this hardcoded 10ms is not a problem, because you can completely override it using a combination of `PIPEWIRE_ALSA` + `PIPEWIRE_QUANTUM` + `pw-cli s`/wireplumber (see https://github.com/ppy/osu-framework/issues/6647#issuecomment-4119317948 for instructions).
-
-But when selecting your audio interface in osu settings, osu will grab that device for exclusive access (directly through ALSA).
-This in principle is going to be more stable (less audio artifacts) than pipewire, and you might be able to set even lower latency while still being stable.
-Until April 2026 there were no external tweaks available such as env variables, and you were basically stuck to the hardcoded 10ms.
-Since then, osu has `OSU_TEMP_TESTING_BASS_CONFIG_DEV_PERIOD` ([See this PR](https://github.com/ppy/osu-framework/pull/6724)), but it shows a big warning on each game launch, and it can't set the sample rate.
-This repo provides a hacky (but working) solution - provides a way to intercept calls that osu makes to libbass.so, which allows replacing the hardcoded 10 ms.
-It also sets the sample rate, shows no warning, and works online with the official release (the launcher, not the source build).
+This only affects osu! when it plays on the sound card directly (ALSA),
+not through "Default", "Pipewire Server" or "Pulse Audio".
+For PipeWire, set the quantum instead (see https://github.com/ppy/osu-framework/issues/6647#issuecomment-4119317948).
 
 ### Won't I get banned for using it?
 
 Probably not.
-It doesn't read or write memory at runtime.
-It doesn't tamper with the main binary, only the BASS lib.
+It does not read or write the memory of the game, and does not modify any of its files.
 No warranties though.
 
-Osu devs previously said that they don't want people replacing shipped binaries.
-It's probably because it's inconvenient for them to get false crash reports by people and in telemetry for bugs caused by bad patches / replacements.
-This should go without saying, but if you experience any issues while using the patches from this repo, especially crashes or audio issues - don't report them to osu repository, instead open an issue here.
+If you have issues while using this launcher, especially crashes or audio issues, don't report them to the osu repository.
+Open an issue here instead.
 
 ### How to install / use it?
 
-1. 1 dependency is required - Nix (build tool) - available to download from https://nixos.org/download/.
-2. On start, a menu lists your sound cards (ALSA devices). Pick the one you listen on.
-   The launcher sets it as the audio device in osu's settings, so osu talks to the card directly (not through "Default", "Pipewire Server" or "Pulse Audio"). **This is important**! Otherwise your audio will break.
-   If PipeWire runs, the launcher also turns that card "Off" in PipeWire while osu runs (the same as pavucontrol -> Configuration), because PipeWire keeps every card open. When osu exits, the card goes back to PipeWire. Desktop audio moves to your other cards while osu runs, so check their volume. If the launcher gets killed or crashes, turn the card back on in pavucontrol -> Configuration.
+1. Install Nix (a build tool) from https://nixos.org/download/.
+2. Run the launcher:
+
+   ```sh
+   nix run --extra-experimental-features 'nix-command flakes' github:rszyma/osu-perf-launcher
+   ```
+
+3. A menu lists your sound cards (ALSA devices). Pick the one you listen on.
+   The launcher sets it as the audio device in osu's settings, so osu talks to the card directly.
+   **This is important**! Otherwise the settings below have no effect.
+   If PipeWire runs, the launcher also turns that card "Off" in PipeWire while osu runs (the same as pavucontrol -> Configuration), because PipeWire keeps every card open.
+   When osu exits, the card goes back to PipeWire.
+   Desktop audio moves to your other cards while osu runs, so check their volume.
+   If the launcher gets killed or crashes, turn the card back on in pavucontrol -> Configuration.
    To skip this step (e.g. to select "Pipewire Server" in game), pick `skip` at the bottom.
-   Two more menus follow: the sample rate (`OSU_LATENCY_TWEAKER_FREQ`) and the period size (`OSU_LATENCY_TWEAKER_PERIOD`), with the latency of each period size. See step 4 for how to pick them. To use a value that is not on a list, type it and press Enter.
-   Your picks are remembered, and the cursor starts on them next time. To skip a menu, set its variable. For the card, set `OSU_LATENCY_TWEAKER_CARD` to the card id from `aplay -l`, e.g. `DX1` (or `DX1,1` for device 1). Without a terminal (e.g. from a desktop shortcut), the remembered picks are used.
-3. Run without installation: `OSU_LATENCY_TWEAKER_FREQ=44100 OSU_LATENCY_TWEAKER_PERIOD=-441 nix run --extra-experimental-features 'nix-command flakes' github:rszyma/osu-latency-tweaker`. This is just to see if it's working - it runs with the same latency params as osu.
-4. If you confirm that it runs without issues, then read on, and tweak the environment variables to lower the latency. Pick first one from the table below that works for you without issues.
+4. Three more menus follow: the sample rate, the period size and the buffer size, with the length of each.
+   To use a value that is not on a list, type it and press Enter.
+   Your picks are remembered, and the cursor starts on them next time.
+   Without a terminal (e.g. from a desktop shortcut), the remembered picks are used.
+5. Check that the card got what you picked: run `cat /proc/asound/card*/pcm*/sub*/hw_params` while osu plays, and look at `rate`, `period_size` and `buffer_size`.
+   A rate that the card does not support falls back to another one, which can be worse.
+6. Lower the buffer until the audio crackles or pops, then go one step back.
+   It can crackle only under CPU load, and as rarely as once a minute or two, so play a few full maps before you keep a setting.
+7. (Optional) Now that the music is heard earlier, you may want to adjust the universal offset by a couple ms.
 
-    Pick the highest frequency that your audio interface supports, and lowest period size that doesn't produce audio artifacts such a popping or crackling.
-BTW, it doesn't make sense to me why higher sample rates in practice yield lower latency in osu, but measurements don't lie.
+To skip a menu, set its variable:
 
-    **You should verify** that it indeed runs at requested frequency, otherwise it will just fallback to lower frequency with worse latency.
-      - To verify, run: `cat /proc/asound/card*/pcm*/sub*/hw_params` while osu is running and check "rate" in the output.
+| Variable | Menu | Example |
+|---|---|---|
+| `OSU_PERF_LAUNCHER_CARD` | sound card: the card id from `aplay -l`, with an optional device, or `skip` | `DX1`, `DX1,1` |
+| `ALSAFORCE_RATE` | sample rate, in Hz | `192000` |
+| `ALSAFORCE_PERIOD` | period size, in frames | `64` |
+| `ALSAFORCE_BUFFER` | buffer size, in frames | `128` |
+| `OSU_FRAMEWORK_MAXIMUM_FPS` | update rate, in Hz (source build only) | `2000` |
 
-   | Frequency | Setting | Latency (in theory<sup>2</sup>) | Latency (measured<sup>2</sup>) |
-   |---|---|---:|---:|
-   | 192000 Hz | `OSU_LATENCY_TWEAKER_FREQ=192000 OSU_LATENCY_TWEAKER_PERIOD=-256` | 2.7 ms | ~7.5 ms |
-   | 192000 Hz | `OSU_LATENCY_TWEAKER_FREQ=192000 OSU_LATENCY_TWEAKER_PERIOD=-512` | 5.3 ms | — |
-   | 192000 Hz | `OSU_LATENCY_TWEAKER_FREQ=192000 OSU_LATENCY_TWEAKER_PERIOD=-1024` | 10.7 ms | — |
-   | 96000 Hz | `OSU_LATENCY_TWEAKER_FREQ=96000 OSU_LATENCY_TWEAKER_PERIOD=-128` | 2.7 ms | — |
-   | 96000 Hz | `OSU_LATENCY_TWEAKER_FREQ=96000 OSU_LATENCY_TWEAKER_PERIOD=-256` | 5.3 ms | — |
-   | 96000 Hz | `OSU_LATENCY_TWEAKER_FREQ=96000 OSU_LATENCY_TWEAKER_PERIOD=-512` | 10.7 ms | — |
-   | 48000 Hz | `OSU_LATENCY_TWEAKER_FREQ=48000 OSU_LATENCY_TWEAKER_PERIOD=-64` | 2.7 ms | ~12 ms |
-   | 48000 Hz | `OSU_LATENCY_TWEAKER_FREQ=48000 OSU_LATENCY_TWEAKER_PERIOD=-128` | 5.3 ms | — |
-   | 48000 Hz | `OSU_LATENCY_TWEAKER_FREQ=48000 OSU_LATENCY_TWEAKER_PERIOD=-256` | 10.7 ms | — |
+Some settings to start from:
 
-   <sup>1</sup> Calculated: `period_size / frequency * 1000 * 2` (2x because buffer size is 2x of period size)
-   <br/>
-   <sup>2</sup> Roundtrip latency of hitsounds on my system, from mouse click to capturing them with microphone. See [1][measurements-1],[2][measurements-2] for context.
+| Settings | Buffer latency | Latency (measured<sup>1</sup>) |
+|---|---:|---:|
+| `ALSAFORCE_RATE=192000 ALSAFORCE_PERIOD=256 ALSAFORCE_BUFFER=512` | 2.7 ms | ~7.5 ms |
+| `ALSAFORCE_RATE=96000 ALSAFORCE_PERIOD=128 ALSAFORCE_BUFFER=256` | 2.7 ms | — |
+| `ALSAFORCE_RATE=48000 ALSAFORCE_PERIOD=64 ALSAFORCE_BUFFER=128` | 2.7 ms | ~12 ms |
+| `ALSAFORCE_RATE=48000 ALSAFORCE_PERIOD=128 ALSAFORCE_BUFFER=256` | 5.3 ms | — |
 
-   Note about `OSU_LATENCY_TWEAKER_PERIOD`: you may also set it to positive value e.g. `OSU_LATENCY_TWEAKER_PERIOD=5` for values in milliseconds, which will be auto-calculated into sample-size. For exact sample size set it to a negative value. Buffer size (which dictates final buffer latencies) is calculated for you underneath, and is always going to be 2x the period size.
-
-1. (Optional) Now that the audio track is heard earlier, you may want to slightly adjust the global offset by a couple ms, to shift hit-objects to show faster too.
+<sup>1</sup> Roundtrip latency of hit sounds on one system, from a mouse click to capturing them with a microphone.
+See [1][measurements-1], [2][measurements-2] for context.
 
 [measurements-1]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4114578725
 [measurements-2]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4121944500
@@ -101,10 +108,10 @@ BTW, it doesn't make sense to me why higher sample rates in practice yield lower
 
 `osu-lazer-launcher-source` runs the same launcher with osu built from source,
 from the `llm-perf-patches` branches of [rszyma/osu](https://github.com/rszyma/osu/tree/llm-perf-patches)
-and [rszyma/osu-framework](https://github.com/rszyma/osu-framework/tree/llm-perf-patches), with the same libbass patch.
+and [rszyma/osu-framework](https://github.com/rszyma/osu-framework/tree/llm-perf-patches).
 
 ```sh
-nix run github:rszyma/osu-latency-tweaker#osu-lazer-launcher-source
+nix run github:rszyma/osu-perf-launcher#osu-lazer-launcher-source
 ```
 
 `flake.lock` pins the commits of both branches.
@@ -114,17 +121,17 @@ Only committed changes are built.
 After a change to the NuGet packages of either repo, update the NuGet lockfile with
 `nix build .#osu-lazer-source-patched.fetch-deps && ./result nix/pkgs/osu-lazer-source-patched/deps.json`.
 
-After the period size, the launcher asks for the update rate (`OSU_FRAMEWORK_MAXIMUM_FPS`):
+After the buffer size, the launcher asks for the update rate (`OSU_FRAMEWORK_MAXIMUM_FPS`):
 the most update frames per second, and with an unlimited frame limiter also draw frames.
 Unset, it is 1000 Hz, as in the release. At 2000 Hz, each update frame takes newer mouse input, at the cost of more CPU and GPU time.
-The wrapper sets `DOTNET_GCgen0size=0x10000000` (no gen0 garbage collections during a map). Set it to override.
 
 It is not an official build: no score submission, no multiplayer or spectating, no update checks and no crash reports.
 It uses the same osu data directory as the release.
 
-### Dev notes
+Both builds set `DOTNET_GCgen0size=0x10000000` (no gen0 garbage collections during a map). Set it to override.
 
-Using `LD_PRELOAD` would be preferred (less invasive) than patching, and initially I wanted to use it, but couldn't make it work.
-It just wouldn't replace the `BASS_Init` symbol.
-At first I thought it was being blocked by osu code, but doesn't look like so.
-It's not blocked by osu anticheat measures either, as it wouldn't work even with local osu builds.
+### History
+
+The launcher started in [osu-latency-tweaker](https://github.com/rszyma/osu-latency-tweaker),
+which patched the BASS library of osu!lazer to set the period and sample rate.
+alsaforce replaced that patch.
