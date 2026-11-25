@@ -1,31 +1,35 @@
 # Usage: osu-lazer-launcher [OSU ARGS...]
 #
-# Picks an ALSA playback device, a sample rate and a period size, points osu
-# at the device, takes its card from PipeWire, and runs osu ($OSU_GAME, set by
-# the package). The card goes back to PipeWire when the game exits.
+# Picks an ALSA playback device, a sample rate, a period size and a buffer
+# size, points osu at the device, takes its card from PipeWire, and runs osu
+# ($OSU_GAME, set by the package) with alsaforce ($ALSAFORCE), which forces
+# them on the device. The card goes back to PipeWire when the game exits.
 #
 # These variables skip their menu:
-#   OSU_LATENCY_TWEAKER_CARD=ID[,DEV]  (e.g. DX1 or DX1,0; skip to not set one)
-#   OSU_LATENCY_TWEAKER_FREQ=HZ        (e.g. 192000)
-#   OSU_LATENCY_TWEAKER_PERIOD=N       (-N: N samples, N: N ms)
-#   OSU_FRAMEWORK_MAXIMUM_FPS=HZ       (e.g. 2000; source build only)
+#   OSU_PERF_LAUNCHER_CARD=ID[,DEV]  (e.g. DX1 or DX1,0; skip to not set one)
+#   ALSAFORCE_RATE=HZ                (e.g. 192000)
+#   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
+#   ALSAFORCE_BUFFER=FRAMES          (e.g. 128)
+#   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000; source build only)
 # Without a terminal, the remembered picks are used. The audio device must
 # then be remembered (or set) and plugged in.
 
-STATE="${XDG_STATE_HOME:-$HOME/.local/state}/osu-latency-tweaker"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/osu-perf-launcher"
 # Remembered picks, written by the menus.
 SAVED="$STATE/soundcard" # "<card id> <device>"
-SAVED_FREQ="$STATE/freq"
+SAVED_RATE="$STATE/rate"
 SAVED_PERIOD="$STATE/period"
+SAVED_BUFFER="$STATE/buffer"
 SAVED_UPDATE_RATE="$STATE/update-rate"
-# osu's own sample rate and period (in ms), which basscallwrap keeps when the
+# osu's own sample rate, period and buffer (in ms), which stay when the
 # variables are not set.
-DEFAULT_FREQ=44100
-DEFAULT_PERIOD=10
+DEFAULT_RATE=44100
+DEFAULT_PERIOD_MS=10
+DEFAULT_BUFFER_MS=20
 # osu-framework keeps its settings, the audio device among them, here.
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
 
-info() { printf 'osu-latency-tweaker: %s\n' "$*" >&2; }
+info() { printf 'osu-perf-launcher: %s\n' "$*" >&2; }
 die() {
   info "$*"
   exit 1
@@ -105,7 +109,7 @@ pick_device() {
   # desktop plays on. resolve_device stops if the card is unplugged.
   if ! have_terminal; then
     [ -n "$saved" ] ||
-      die "no remembered audio device: start osu once from a terminal, or set OSU_LATENCY_TWEAKER_CARD"
+      die "no remembered audio device: start osu once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
     KEY="$saved"
     return 0
   fi
@@ -131,7 +135,8 @@ pick_device() {
 # CHECK VALUE tells if VALUE is in RANGE (a text for messages).
 # DESCRIBE VALUE prints a line about VALUE, or about DEFAULT for "unset".
 # RANK VALUE prints a number which is higher for better values.
-# The cursor starts on the remembered pick, or else on "unset".
+# The cursor starts on the remembered pick, or else on PICK_CURSOR if set, or
+# else on "unset".
 pick_number() {
   local var="$1" file="$2" what="$3" default="$4" check="$5" range="$6" describe="$7" rank="$8"
   local saved="" v r default_rank args=()
@@ -165,7 +170,7 @@ pick_number() {
         printf '%s %s\n' "$r" "$v"
       done | sort -k1,1nr -k2,2 -u
     )
-    v="${saved:-unset}"
+    v="${saved:-${PICK_CURSOR:-unset}}"
     [ "$v" != "$default" ] || v="unset"
     MENU_CUSTOM=1 menu "$what" "$v" "${args[@]}"
     [ "$PICKED" = unset ] || "$check" "$PICKED" || die "\"$PICKED\" is not a $what in $range"
@@ -178,82 +183,98 @@ pick_number() {
   [ "$PICKED" = unset ] || export "$var=$PICKED"
 }
 
-# Values outside these ranges fail in BASS or crackle loudly.
-FREQ_RANGE="8000..384000 Hz"
-PERIOD_RANGE="-8192..-8 samples or 1..100 ms"
+# Values outside these ranges fail in the driver or crackle loudly.
+RATE_RANGE="8000..384000 Hz"
+PERIOD_RANGE="8..8192 frames"
+BUFFER_RANGE="16..65536 frames"
 
 # The regex comes first: shell arithmetic runs code hidden in other text.
 # shellcheck disable=SC2329 # called by pick_number
-check_freq() { [[ $1 =~ ^[1-9][0-9]{3,5}$ ]] && [ "$1" -ge 8000 ] && [ "$1" -le 384000 ]; }
+check_rate() { [[ $1 =~ ^[1-9][0-9]{3,5}$ ]] && [ "$1" -ge 8000 ] && [ "$1" -le 384000 ]; }
 
 # shellcheck disable=SC2329 # called by pick_number
-check_period() {
-  [[ $1 =~ ^-?[1-9][0-9]{0,3}$ ]] || return 1
-  if [ "$1" -lt 0 ]; then
-    [ "$1" -ge -8192 ] && [ "$1" -le -8 ]
-  else
-    [ "$1" -le 100 ]
-  fi
-}
+check_period() { [[ $1 =~ ^[1-9][0-9]{0,3}$ ]] && [ "$1" -ge 8 ] && [ "$1" -le 8192 ]; }
+
+# shellcheck disable=SC2329 # called by pick_number
+check_buffer() { [[ $1 =~ ^[1-9][0-9]{1,4}$ ]] && [ "$1" -ge 16 ] && [ "$1" -le 65536 ]; }
 
 # shellcheck disable=SC2329 # called by pick_number
 rank_number() { echo "$1"; }
 
 # shellcheck disable=SC2329 # called by pick_number
-describe_freq() {
+describe_rate() {
   if [ "$1" = unset ]; then
-    echo "osu's $DEFAULT_FREQ Hz"
+    echo "osu's $DEFAULT_RATE Hz"
   else
     echo "Hz"
   fi
 }
 
-# ms SAMPLES FREQ: prints the length in ms, e.g. "1.33 ms".
-# shellcheck disable=SC2329 # called by describe_period
+# ms FRAMES RATE: prints the length in ms, e.g. "1.33 ms".
+# shellcheck disable=SC2329 # called by describe_frames
 ms() {
   local cms=$((($1 * 100000 + $2 / 2) / $2)) # hundredths of a ms, rounded
   printf '%d.%02d ms' "$((cms / 100))" "$((cms % 100))"
 }
 
+rate() { echo "${ALSAFORCE_RATE:-$DEFAULT_RATE}"; }
+
+# describe_frames FRAMES: e.g. "64 frames = 0.33 ms at 192000 Hz".
+# shellcheck disable=SC2329 # called by describe_period and describe_buffer
+describe_frames() { echo "$1 frames = $(ms "$1" "$(rate)") at $(rate) Hz"; }
+
+# Shorter is better: minus the length in µs at the picked sample rate.
 # shellcheck disable=SC2329 # called by pick_number
-# Uses the picked sample rate. The buffer is max(2 * period, 1 ms), see basscallwrap.
-# osu's own buffer is 10 ms, so with its 10 ms period it is 20 ms too.
+rank_frames() { echo "$((-$1 * 1000000 / $(rate)))"; }
+
+# shellcheck disable=SC2329 # called by pick_number
 describe_period() {
-  local freq="${OSU_LATENCY_TWEAKER_FREQ:-$DEFAULT_FREQ}" buffer
   if [ "$1" = unset ]; then
-    echo "osu's $(describe_period "$DEFAULT_PERIOD")"
-  elif [ "$1" -lt 0 ]; then
-    buffer=$((-$1 * 2))
-    [ "$buffer" -ge $((freq / 1000)) ] || buffer=$((freq / 1000))
-    echo "$((-$1)) samples = $(ms $((-$1)) "$freq") period," \
-      "$(ms "$buffer" "$freq") buffer at $freq Hz"
+    echo "osu's $DEFAULT_PERIOD_MS ms"
   else
-    echo "$1 ms period, $(($1 * 2)) ms buffer"
+    describe_frames "$1"
   fi
 }
 
-# Shorter periods are better: minus the length in µs at the picked sample rate.
 # shellcheck disable=SC2329 # called by pick_number
-rank_period() {
-  local freq="${OSU_LATENCY_TWEAKER_FREQ:-$DEFAULT_FREQ}"
-  if [ "$1" -lt 0 ]; then
-    echo "$(($1 * 1000000 / freq))"
+describe_buffer() {
+  if [ "$1" = unset ]; then
+    echo "osu's $DEFAULT_BUFFER_MS ms, whatever the period"
   else
-    echo "$((-$1 * 1000))"
+    echo "$(describe_frames "$1"), $(periods "$1")"
   fi
 }
 
-pick_freq() {
-  MENU_HEADER="A higher rate makes a period of the same number of samples shorter, but the gain is small at best and depends on the card;"$'\n'"a rate the card does not support falls back to another one, which can be worse (see \"rate\" in /proc/asound/card*/pcm*/sub*/hw_params while osu runs)."$'\n'"If unsure, leave it unset." \
-    pick_number OSU_LATENCY_TWEAKER_FREQ "$SAVED_FREQ" "sample rate" "$DEFAULT_FREQ" \
-    check_freq "$FREQ_RANGE" describe_freq rank_number 192000 96000 48000
+# periods BUFFER: how many periods the buffer holds, e.g. "2 periods".
+# shellcheck disable=SC2329 # called by describe_buffer
+periods() {
+  if [ $(($1 % ALSAFORCE_PERIOD)) = 0 ]; then
+    echo "$(($1 / ALSAFORCE_PERIOD)) periods"
+  else
+    echo "not a whole number of periods"
+  fi
+}
+
+pick_rate() {
+  MENU_HEADER="A higher rate makes a period of the same number of frames shorter, but the gain is small at best and depends on the card;"$'\n'"a rate the card does not support falls back to another one, which can be worse (see \"rate\" in /proc/asound/card*/pcm*/sub*/hw_params while osu runs)."$'\n'"If unsure, leave it unset." \
+    pick_number ALSAFORCE_RATE "$SAVED_RATE" "sample rate" "$DEFAULT_RATE" \
+    check_rate "$RATE_RANGE" describe_rate rank_number 192000 96000 48000
 }
 
 # Only the periods shorter than osu's 10 ms at the picked sample rate show.
 pick_period() {
-  MENU_HEADER="Shorter periods play hit sounds sooner, but too short ones crackle or pop, sometimes only under CPU load"$'\n'"and as rarely as once a minute or two: play a few full maps before you keep one." \
-    pick_number OSU_LATENCY_TWEAKER_PERIOD "$SAVED_PERIOD" "period size" "$DEFAULT_PERIOD" \
-    check_period "$PERIOD_RANGE" describe_period rank_period -16 -32 -64 -128 -256 -512 -1024
+  MENU_HEADER="The game writes audio once per period. Shorter periods give it less time to write the next one."$'\n'"The latency comes from the buffer, picked next." \
+    pick_number ALSAFORCE_PERIOD "$SAVED_PERIOD" "period size" "$(($(rate) * DEFAULT_PERIOD_MS / 1000))" \
+    check_period "$PERIOD_RANGE" describe_period rank_frames 16 32 64 128 256 512 1024
+}
+
+# Lists buffers of 2, 3 and 4 periods that are shorter than osu's 20 ms.
+pick_buffer() {
+  PICK_CURSOR=$((ALSAFORCE_PERIOD * 2)) \
+    MENU_HEADER="Smaller buffers play hit sounds sooner, but too small ones crackle or pop, sometimes only under CPU load"$'\n'"and as rarely as once a minute or two: play a few full maps before you keep one. Most cards need at least 2 periods." \
+    pick_number ALSAFORCE_BUFFER "$SAVED_BUFFER" "buffer size" "$(($(rate) * DEFAULT_BUFFER_MS / 1000))" \
+    check_buffer "$BUFFER_RANGE" describe_buffer rank_frames \
+    $((ALSAFORCE_PERIOD * 2)) $((ALSAFORCE_PERIOD * 3)) $((ALSAFORCE_PERIOD * 4))
 }
 
 # --- update rate (source build) ---------------------------------------------
@@ -402,8 +423,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-if [ -n "${OSU_LATENCY_TWEAKER_CARD:-}" ]; then
-  KEY="$OSU_LATENCY_TWEAKER_CARD"
+if [ -n "${OSU_PERF_LAUNCHER_CARD:-}" ]; then
+  KEY="$OSU_PERF_LAUNCHER_CARD"
   [ "$KEY" = skip ] || [[ $KEY == *,* ]] || KEY="$KEY,0"
 else
   pick_device
@@ -412,11 +433,15 @@ if [ "$KEY" != skip ]; then
   resolve_device
   set_osu_device
 fi
-pick_freq
+pick_rate
 pick_period
+# With osu's 10 ms period, osu's own buffer is the smallest that fits.
+[ -z "${ALSAFORCE_PERIOD:-}" ] || pick_buffer
 [ -z "$UPDATE_RATE_PICKER" ] || pick_update_rate
 
-settings="${OSU_LATENCY_TWEAKER_FREQ:-$DEFAULT_FREQ} Hz, period ${OSU_LATENCY_TWEAKER_PERIOD:-$DEFAULT_PERIOD ms, as osu}"
+period="${ALSAFORCE_PERIOD:+$ALSAFORCE_PERIOD frames}"
+buffer="${ALSAFORCE_BUFFER:+$ALSAFORCE_BUFFER frames}"
+settings="$(rate) Hz, period ${period:-of osu}, buffer ${buffer:-of osu}"
 if [ "$KEY" != skip ]; then
   take_card
   info "playing on $KEY ($BASS_NAME) at $settings; nothing else can use it until the game closes"
@@ -430,7 +455,7 @@ fi
 # waits until the game is gone before the EXIT trap gives the card back.
 # A non-interactive bash starts background commands with SIGINT and SIGQUIT
 # ignored, and the game would inherit that, so restore their default first.
-env --default-signal=INT,QUIT "$OSU_GAME" "$@" &
+env --default-signal=INT,QUIT "$ALSAFORCE" -- "$OSU_GAME" "$@" &
 child=$!
 trap 'kill -INT "$child" 2>/dev/null || true' INT
 trap 'kill -TERM "$child" 2>/dev/null || true' TERM HUP

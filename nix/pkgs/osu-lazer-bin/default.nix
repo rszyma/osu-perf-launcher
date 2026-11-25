@@ -16,12 +16,8 @@
   stdenvNoCC,
   vulkan-loader,
   openxr-loader,
-  patchelfUnstable,
-  writeText,
-  callPackage,
   nativeWayland ? true,
   releaseStream ? "lazer",
-  basscallwrap ? (callPackage ../basscallwrap/package.nix { }),
   _info ? (builtins.fromJSON (builtins.readFile ./info.json)).${releaseStream},
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
@@ -81,12 +77,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   fixupPhase = ''
     runHook preFixup
 
-    # Replace BASS_Init symbol with our wrapper from basscallwrap.so.
-    ${patchelfUnstable}/bin/patchelf \
-      --rename-dynamic-symbols ${writeText "libbass_sym_overrides" "BASS_Init BASS_Init__orig\n"} \
-      --add-needed ${basscallwrap}/lib/basscallwrap.so \
-      $out/lib/osu/libbass.so
-
     # These are required on wayland, prob ones for X11 are required too.
     # + libudev apparently needed (if u run sdl verbose log it tries to open it all the time)
     patchelf \
@@ -123,7 +113,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
 
   meta = {
     description = "Rhythm is just a *click* away";
-    longDescription = "osu-lazer extracted from the official AppImage to retain multiplayer support, and patched to allow setting custom latency";
+    longDescription = "osu-lazer extracted from the official AppImage to retain multiplayer support";
     homepage = "https://osu.ppy.sh";
     license = with lib.licenses; [
       mit

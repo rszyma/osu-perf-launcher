@@ -8,7 +8,8 @@
   pipewire, # pw-dump
   psmisc, # fuser
   wireplumber, # wpctl
-  osu-lazer-bin-patched,
+  alsaforce,
+  osu-lazer,
   # Whether the game reads OSU_FRAMEWORK_MAXIMUM_FPS, so that the launcher offers a menu for it.
   updateRatePicker ? false,
 }:
@@ -24,7 +25,8 @@ writeShellApplication {
     wireplumber
   ];
   text = ''
-    OSU_GAME=${lib.getExe osu-lazer-bin-patched}
+    ALSAFORCE=${lib.getExe alsaforce}
+    OSU_GAME=${lib.getExe osu-lazer}
     UPDATE_RATE_PICKER=${lib.optionalString updateRatePicker "1"}
   ''
   + builtins.readFile ./osu-lazer-launcher.sh;

@@ -1,5 +1,4 @@
-# osu-lazer built from local osu and osu-framework sources, with the same libbass patch as
-# osu-lazer-bin-patched. Adapted from nixpkgs' osu-lazer.
+# osu-lazer built from osu and osu-framework sources. Adapted from nixpkgs' osu-lazer.
 #
 # It carries the version of the release it is based on, so osu treats it as a deployed build
 # (no "development build" banner). Crash reports to ppy stay off, as the code differs from that
@@ -33,15 +32,11 @@
   libxrender,
   udev,
   vulkan-loader,
-  patchelfUnstable,
-  writeText,
-  callPackage,
   osuSrc,
   osuFrameworkSrc,
   nativeWayland ? true,
   # The osu release which osuSrc is based on.
   osuVersion ? "2026.1117.0",
-  basscallwrap ? (callPackage ../basscallwrap/package.nix { }),
 }:
 
 buildDotnetModule (finalAttrs: {
@@ -129,16 +124,10 @@ buildDotnetModule (finalAttrs: {
       --set vblank_mode 0 \
       --set-default DOTNET_GCgen0size 0x10000000
     ln -s osu! $out/bin/osu-lazer
-
-    # Replace BASS_Init symbol with our wrapper from basscallwrap.so.
-    ${patchelfUnstable}/bin/patchelf \
-      --rename-dynamic-symbols ${writeText "libbass_sym_overrides" "BASS_Init BASS_Init__orig\n"} \
-      --add-needed ${basscallwrap}/lib/basscallwrap.so \
-      $out/lib/${finalAttrs.pname}/libbass.so
   '';
 
   meta = {
-    description = "osu-lazer built from local osu and osu-framework sources, with patched libbass";
+    description = "osu-lazer built from osu and osu-framework sources";
     homepage = "https://osu.ppy.sh";
     license = with lib.licenses; [
       mit

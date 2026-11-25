@@ -2,6 +2,11 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
+    alsaforce = {
+      url = "github:rszyma/alsaforce";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Sources of osu-lazer-source-patched. These are only fetched when that package is built.
     # Run `nix flake update osu-src osu-framework-src` to build newer commits of the branches,
     # or use --override-input to build local clones or other branches.
@@ -29,23 +34,25 @@
             "osu-lazer"
           ];
       };
+      inherit (inputs.alsaforce.packages.${system}) alsaforce;
     in
     {
       packages.${system} = {
         default = self.packages.${system}.osu-lazer-launcher;
-        basscallwrap = pkgs.callPackage ./nix/pkgs/basscallwrap/package.nix { };
         osu-lazer-launcher = pkgs.callPackage ./nix/pkgs/osu-lazer-launcher/package.nix {
-          inherit (self.packages.${system}) osu-lazer-bin-patched;
+          inherit alsaforce;
+          osu-lazer = self.packages.${system}.osu-lazer-bin;
         };
-        osu-lazer-bin-patched = pkgs.callPackage ./nix/pkgs/osu-lazer-bin-patched/default.nix { };
+        osu-lazer-bin = pkgs.callPackage ./nix/pkgs/osu-lazer-bin/default.nix { };
 
-        # osu and osu-framework built from the local git branches in the osu-src and osu-framework-src inputs.
+        # osu and osu-framework built from the branches in the osu-src and osu-framework-src inputs.
         osu-lazer-source-patched = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
           osuSrc = inputs.osu-src;
           osuFrameworkSrc = inputs.osu-framework-src;
         };
         osu-lazer-launcher-source = pkgs.callPackage ./nix/pkgs/osu-lazer-launcher/package.nix {
-          osu-lazer-bin-patched = self.packages.${system}.osu-lazer-source-patched;
+          inherit alsaforce;
+          osu-lazer = self.packages.${system}.osu-lazer-source-patched;
           updateRatePicker = true;
         };
       };

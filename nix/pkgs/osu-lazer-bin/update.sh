@@ -2,7 +2,7 @@
 
 set -eu
 
-info="nix/pkgs/osu-lazer-bin-patched/info.json"
+info="nix/pkgs/osu-lazer-bin/info.json"
 if [ -n "${GITHUB_TOKEN:-}" ]; then
   releases="$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/ppy/osu/releases")"
 else
