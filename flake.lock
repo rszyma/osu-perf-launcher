@@ -36,7 +36,7 @@
         "type": "github"
       }
     },
-    "osu-framework-src": {
+    "osu-framework-with-patches": {
       "flake": false,
       "locked": {
         "lastModified": 1795551177,
@@ -53,7 +53,7 @@
         "type": "github"
       }
     },
-    "osu-src": {
+    "osu-with-patches": {
       "flake": false,
       "locked": {
         "lastModified": 1795549393,
@@ -74,8 +74,8 @@
       "inputs": {
         "alsaforce": "alsaforce",
         "nixpkgs": "nixpkgs",
-        "osu-framework-src": "osu-framework-src",
-        "osu-src": "osu-src"
+        "osu-framework-with-patches": "osu-framework-with-patches",
+        "osu-with-patches": "osu-with-patches"
       }
     }
   },

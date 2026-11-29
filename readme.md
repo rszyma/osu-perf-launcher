@@ -122,8 +122,8 @@ from the `llm-perf-patches` branches of [rszyma/osu](https://github.com/rszyma/o
 and [rszyma/osu-framework](https://github.com/rszyma/osu-framework/tree/llm-perf-patches).
 
 `flake.lock` pins the commits of both branches.
-Run `nix flake update osu-src osu-framework-src` to build newer commits,
-or `--override-input osu-src git+file:///path/to/osu?ref=branch` (and the same for `osu-framework-src`) to build other clones or branches.
+Run `nix flake update osu-with-patches osu-framework-with-patches` to build newer commits,
+or `--override-input osu-with-patches git+file:///path/to/osu?ref=branch` (and the same for `osu-framework-with-patches`) to build other clones or branches.
 Only committed changes are built.
 After a change to the NuGet packages of either repo, update the NuGet lockfile with
 `nix build .#osu-lazer-source-patched.fetch-deps && ./result nix/pkgs/osu-lazer-source-patched/deps.json`.

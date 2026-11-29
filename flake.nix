@@ -8,13 +8,13 @@
     };
 
     # Sources of osu-lazer-source-patched.
-    # Run `nix flake update osu-src osu-framework-src` to build newer commits of the branches,
+    # Run `nix flake update osu-with-patches osu-framework-with-patches` to build newer commits of the branches,
     # or use --override-input to build local clones or other branches.
-    osu-src = {
+    osu-with-patches = {
       url = "github:rszyma/osu/llm-perf-patches";
       flake = false;
     };
-    osu-framework-src = {
+    osu-framework-with-patches = {
       url = "github:rszyma/osu-framework/llm-perf-patches";
       flake = false;
     };
@@ -42,10 +42,10 @@
         # The launcher without a game: `osu-run OSU [ARGS...]` runs any osu command.
         osu-run = pkgs.callPackage ./nix/pkgs/osu-run/package.nix { inherit alsaforce; };
 
-        # osu and osu-framework built from the branches in the osu-src and osu-framework-src inputs.
+        # osu and osu-framework built from the branches in the osu-with-patches and osu-framework-with-patches inputs.
         osu-lazer-source-patched = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
-          osuSrc = inputs.osu-src;
-          osuFrameworkSrc = inputs.osu-framework-src;
+          osuSrc = inputs.osu-with-patches;
+          osuFrameworkSrc = inputs.osu-framework-with-patches;
         };
       };
     };
