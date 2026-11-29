@@ -57,7 +57,7 @@
       "flake": false,
       "locked": {
         "lastModified": 1795549393,
-        "narHash": "sha256-yBinpn8k9B1KkUyV4gULJCeeJnZuB+BM+KT/eiVRwTQ=",
+        "narHash": "sha256-iWQp92FbVHHbTlufGkHq8bRmf/emdv5lAgyZRzY9PR0=",
         "owner": "rszyma",
         "repo": "osu",
         "rev": "f1b0fb00d485ebd565a9842cc5713459d8dc43f6",
