@@ -1,8 +1,8 @@
-# Usage: osu-lazer-launcher [OSU ARGS...]
+# Usage: osu-run OSU [OSU ARGS...]
 #
 # Picks an ALSA playback device, a sample rate, a period size and a buffer
-# size, points osu at the device, takes its card from PipeWire, and runs osu
-# ($OSU_GAME, set by the package) with alsaforce ($ALSAFORCE), which forces
+# size, points osu at the device, takes its card from PipeWire, and runs the
+# OSU command with alsaforce ($ALSAFORCE, set by the package), which forces
 # them on the device. The card goes back to PipeWire when the game exits.
 #
 # These variables skip their menu:
@@ -14,6 +14,7 @@
 # Without a terminal, the remembered picks are used. The audio device must
 # then be remembered (or set) and plugged in.
 
+# The directory and the card variable keep the launcher's old name, so earlier picks stay.
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/osu-perf-launcher"
 # Remembered picks, written by the menus.
 SAVED="$STATE/soundcard" # "<card id> <device>"
@@ -29,7 +30,7 @@ DEFAULT_BUFFER_MS=20
 # osu-framework keeps its settings, the audio device among them, here.
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
 
-info() { printf 'osu-perf-launcher: %s\n' "$*" >&2; }
+info() { printf 'osu-run: %s\n' "$*" >&2; }
 die() {
   info "$*"
   exit 1
@@ -417,6 +418,9 @@ cleanup() {
 
 # --- main -------------------------------------------------------------------
 
+[ "$#" -ge 1 ] || die "usage: osu-run OSU [OSU ARGS...]"
+command -v "$1" >/dev/null || die "$1: command not found"
+
 TMP="" # half-written framework.ini
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -455,7 +459,7 @@ fi
 # waits until the game is gone before the EXIT trap gives the card back.
 # A non-interactive bash starts background commands with SIGINT and SIGQUIT
 # ignored, and the game would inherit that, so restore their default first.
-env --default-signal=INT,QUIT "$ALSAFORCE" -- "$OSU_GAME" "$@" &
+env --default-signal=INT,QUIT "$ALSAFORCE" -- "$@" &
 child=$!
 trap 'kill -INT "$child" 2>/dev/null || true' INT
 trap 'kill -TERM "$child" 2>/dev/null || true' TERM HUP

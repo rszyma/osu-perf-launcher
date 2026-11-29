@@ -103,6 +103,18 @@ See [1][measurements-1], [2][measurements-2] for context.
 [measurements-1]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4114578725
 [measurements-2]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4121944500
 
+### Other osu builds (`osu-run`)
+
+The launcher is a wrapper around `osu-run`, which runs any osu command with the same menus.
+To use it with another build, e.g. the official release from nixpkgs:
+
+```sh
+nix run github:rszyma/osu-perf-launcher#osu-run -- osu-lazer
+```
+
+The menus and remembered picks are the same as for the launcher.
+The update rate only has an effect on the source build.
+
 ### The source build
 
 The launcher runs osu built from source,

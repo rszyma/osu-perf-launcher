@@ -35,9 +35,12 @@
       packages.${system} = {
         default = self.packages.${system}.osu-lazer-launcher;
         osu-lazer-launcher = pkgs.callPackage ./nix/pkgs/osu-lazer-launcher/package.nix {
-          inherit alsaforce;
+          inherit (self.packages.${system}) osu-run;
           osu-lazer = self.packages.${system}.osu-lazer-source-patched;
         };
+
+        # The launcher without a game: `osu-run OSU [ARGS...]` runs any osu command.
+        osu-run = pkgs.callPackage ./nix/pkgs/osu-run/package.nix { inherit alsaforce; };
 
         # osu and osu-framework built from the branches in the osu-src and osu-framework-src inputs.
         osu-lazer-source-patched = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
