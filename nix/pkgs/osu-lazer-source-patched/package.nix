@@ -39,6 +39,9 @@
   osuVersion ? "2026.1117.0",
 }:
 
+let
+  dotnet-sdk = dotnetCorePackages.sdk_10_0;
+in
 buildDotnetModule (finalAttrs: {
   pname = "osu-lazer";
   version = "${osuVersion}-source";
@@ -71,9 +74,18 @@ buildDotnetModule (finalAttrs: {
   '';
 
   projectFile = "osu/osu.Desktop/osu.Desktop.csproj";
-  nugetDeps = ./deps.json;
+  # Without the packs the SDK brings itself: with an SDK of osu's runtime version (10.0.15),
+  # listing them again fails in configureNuget ("File exists").
+  nugetDeps =
+    let
+      key = p: lib.toLower "${p.pname}/${p.version}";
+      fromSdk = map key dotnet-sdk.packages;
+    in
+    builtins.toFile "deps.json" (
+      builtins.toJSON (lib.filter (dep: !lib.elem (key dep) fromSdk) (lib.importJSON ./deps.json))
+    );
 
-  dotnet-sdk = dotnetCorePackages.sdk_10_0;
+  inherit dotnet-sdk;
 
   # Like the release: self-contained, with the .NET runtime version of osu 2026.1117.0.
   selfContainedBuild = true;
