@@ -1,12 +1,12 @@
 {
   lib,
   writeShellApplication,
-  osu-run,
+  launch-wrapper,
   osu-lazer,
 }:
 writeShellApplication {
   name = "osu-lazer-launcher";
   text = ''
-    exec ${lib.getExe osu-run} ${lib.getExe osu-lazer} "$@"
+    exec ${lib.getExe launch-wrapper} ${lib.getExe osu-lazer} "$@"
   '';
 }

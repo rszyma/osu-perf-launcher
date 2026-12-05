@@ -87,6 +87,7 @@ To skip a menu, set its variable:
 | `ALSAFORCE_PERIOD` | period size, in frames | `64` |
 | `ALSAFORCE_BUFFER` | buffer size, in frames | `128` |
 | `OSU_FRAMEWORK_MAXIMUM_FPS` | update rate, in Hz | `2000` |
+| `OSU_FRAMEWORK_FRAME_PACING` | frame pacing: `1` (on) or `0` (off) | `0` |
 
 Some settings to start from:
 
@@ -103,13 +104,13 @@ See [1][measurements-1], [2][measurements-2] for context.
 [measurements-1]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4114578725
 [measurements-2]: https://github.com/ppy/osu-framework/issues/6647#issuecomment-4121944500
 
-### Other osu builds (`osu-run`)
+### Other osu builds (`launch-wrapper`)
 
-The launcher is a wrapper around `osu-run`, which runs any osu command with the same menus.
+The launcher is a wrapper around `launch-wrapper`, which runs any osu command with the same menus.
 To use it with another build, e.g. the official release from nixpkgs:
 
 ```sh
-nix run github:rszyma/osu-perf-launcher#osu-run -- osu-lazer
+nix run github:rszyma/osu-perf-launcher#launch-wrapper -- osu-lazer
 ```
 
 The menus and remembered picks are the same as for the launcher.
@@ -132,10 +133,47 @@ After the buffer size, the launcher asks for the update rate (`OSU_FRAMEWORK_MAX
 the most update frames per second, and with an unlimited frame limiter also draw frames.
 Unset, it is 1000 Hz, as in the release. At 2000 Hz, each update frame takes newer mouse input, at the cost of more CPU and GPU time.
 
+The last menu turns frame pacing on or off (`OSU_FRAMEWORK_FRAME_PACING`, on by default).
+On, osu draws one frame per refresh and finishes it just before the compositor shows it,
+so the frame on screen is as new as it can be.
+It works only on Wayland with OpenGL and without VSync.
+
 It is not an official build: no score submission, no multiplayer or spectating, no update checks and no crash reports.
 It uses the same osu data directory as the release.
 
 The launcher sets `DOTNET_GCgen0size=0x10000000` (no gen0 garbage collections during a map). Set it to override.
+
+### AMD stutter fix (`launcher-with-amd-stutter-fix`)
+
+**What you see:** every few seconds during a map, osu skips a frame.
+The cursor and the hit objects freeze for one refresh and then jump ahead,
+even though osu itself runs at full speed.
+At 60 Hz that is a 17 ms freeze, easy to notice while aiming; at 180 Hz it is shorter but still there.
+
+**When it happens:** only with **direct scanout**, and all of these together:
+- the Wayland compositor uses direct scanout for osu:
+  it puts osu's frames on screen as they are, without compositing them (usually only for a fullscreen window).
+  When the compositor composites osu, this does not happen;
+- an AMD GPU;
+- a frame limiter well above the refresh rate (hundreds of fps or more);
+- a compositor that leaves little time before each refresh:
+  a high refresh rate, or a compositor that composites just before the refresh, such as the patched niri.
+
+Measured with the patched niri at 60 Hz: one skipped frame every ~5 s.
+osu's performance log (`~/.local/share/osu/logs/*.performance.log`) counts them as "compositor slips".
+
+**Why:** at high frame rates, Mesa keeps replacing osu's frame buffers with new ones,
+and the AMD driver copies each new buffer once before it can show it.
+That copy (about 0.6 ms at 1080p) sometimes makes the frame miss the refresh.
+
+**The fix:** this output runs osu on a patched Mesa that keeps reusing the same buffers.
+Only osu uses it: the rest of the system stays as it is.
+
+```sh
+nix run github:rszyma/osu-perf-launcher#launcher-with-amd-stutter-fix
+```
+
+Mesa builds from source on the first run, which takes a while.
 
 ### History
 

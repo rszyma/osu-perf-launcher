@@ -1,4 +1,4 @@
-# Usage: osu-run OSU [OSU ARGS...]
+# Usage: launch-wrapper OSU [OSU ARGS...]
 #
 # Picks an ALSA playback device, a sample rate, a period size and a buffer
 # size, points osu at the device, takes its card from PipeWire, and runs the
@@ -11,6 +11,7 @@
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128)
 #   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
+#   OSU_FRAMEWORK_FRAME_PACING=1|0
 # Without a terminal, the remembered picks are used. The audio device must
 # then be remembered (or set) and plugged in.
 
@@ -22,6 +23,7 @@ SAVED_RATE="$STATE/rate"
 SAVED_PERIOD="$STATE/period"
 SAVED_BUFFER="$STATE/buffer"
 SAVED_UPDATE_RATE="$STATE/update-rate"
+SAVED_FRAME_PACING="$STATE/frame-pacing"
 # osu's own sample rate, period and buffer (in ms), which stay when the
 # variables are not set.
 DEFAULT_RATE=44100
@@ -30,7 +32,7 @@ DEFAULT_BUFFER_MS=20
 # osu-framework keeps its settings, the audio device among them, here.
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
 
-info() { printf 'osu-run: %s\n' "$*" >&2; }
+info() { printf 'launch-wrapper: %s\n' "$*" >&2; }
 die() {
   info "$*"
   exit 1
@@ -304,6 +306,32 @@ pick_update_rate() {
     check_update_rate "$UPDATE_RATE_RANGE" describe_update_rate rank_number 2000 1500
 }
 
+# --- frame pacing -----------------------------------------------------------
+
+# Exports OSU_FRAMEWORK_FRAME_PACING: the pick from a menu, or without a
+# terminal the remembered pick. Unset, the llm-perf-patches branch of
+# osu-framework turns it on; the release does not read it.
+pick_frame_pacing() {
+  local saved=""
+  if [ -n "${OSU_FRAMEWORK_FRAME_PACING:-}" ]; then
+    [[ $OSU_FRAMEWORK_FRAME_PACING =~ ^[01]$ ]] ||
+      die "OSU_FRAMEWORK_FRAME_PACING=$OSU_FRAMEWORK_FRAME_PACING is not 1 or 0"
+    return 0
+  fi
+  if [ -r "$SAVED_FRAME_PACING" ]; then read -r saved <"$SAVED_FRAME_PACING" || true; fi
+  [[ $saved =~ ^[01]$ ]] || saved=""
+
+  if have_terminal; then
+    MENU_HEADER="On, osu draws one frame per refresh and finishes it just before the compositor shows it."$'\n'"Only on Wayland with OpenGL and without VSync; other setups draw as if it were off." \
+      menu 'frame pacing' "${saved:-1}" \
+      1 "on: the shown frame is the newest it can be" \
+      0 "off: frames as fast as the frame limiter allows"
+    remember "$SAVED_FRAME_PACING" "$saved" "$PICKED" "frame pacing"
+    saved="$PICKED"
+  fi
+  [ -z "$saved" ] || export OSU_FRAMEWORK_FRAME_PACING="$saved"
+}
+
 # KEY -> CARD_INDEX and BASS_NAME. Warns when an earlier device has the same
 # BASS name: osu picks the first device with that name.
 resolve_device() {
@@ -418,7 +446,7 @@ cleanup() {
 
 # --- main -------------------------------------------------------------------
 
-[ "$#" -ge 1 ] || die "usage: osu-run OSU [OSU ARGS...]"
+[ "$#" -ge 1 ] || die "usage: launch-wrapper OSU [OSU ARGS...]"
 command -v "$1" >/dev/null || die "$1: command not found"
 
 TMP="" # half-written framework.ini
@@ -442,6 +470,7 @@ pick_period
 # With osu's 10 ms period, osu's own buffer is the smallest that fits.
 [ -z "${ALSAFORCE_PERIOD:-}" ] || pick_buffer
 pick_update_rate
+pick_frame_pacing
 
 period="${ALSAFORCE_PERIOD:+$ALSAFORCE_PERIOD frames}"
 buffer="${ALSAFORCE_BUFFER:+$ALSAFORCE_BUFFER frames}"
@@ -453,6 +482,7 @@ else
   info "playing on the audio device selected in osu at $settings"
 fi
 [ -z "${OSU_FRAMEWORK_MAXIMUM_FPS:-}" ] || info "updating at up to $OSU_FRAMEWORK_MAXIMUM_FPS Hz"
+[ "${OSU_FRAMEWORK_FRAME_PACING:-}" != 0 ] || info "frame pacing off"
 
 # Bash runs a trap only after a foreground command ends. `wait` returns at
 # once on a trapped signal, so the signal goes on to the game and the loop

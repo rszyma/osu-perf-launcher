@@ -1,0 +1,62 @@
+Generated-by: LLM
+
+diff --git a/src/egl/drivers/dri2/egl_dri2.h b/src/egl/drivers/dri2/egl_dri2.h
+index 31916f8..75bf6cc 100644
+--- a/src/egl/drivers/dri2/egl_dri2.h
++++ b/src/egl/drivers/dri2/egl_dri2.h
+@@ -352,6 +352,7 @@ struct dri2_egl_surface {
+ #endif
+       bool locked;
+       int age;
++      int64_t last_used;
+    } color_buffers[4], *back, *current;
+ #endif
+ 
+diff --git a/src/egl/drivers/dri2/platform_wayland.c b/src/egl/drivers/dri2/platform_wayland.c
+index d33c209..150b06e 100644
+--- a/src/egl/drivers/dri2/platform_wayland.c
++++ b/src/egl/drivers/dri2/platform_wayland.c
+@@ -42,6 +42,7 @@
+ #include <vulkan/vulkan_wayland.h>
+ 
+ #include "util/anon_file.h"
++#include "util/os_time.h"
+ #include "util/perf/cpu_trace.h"
+ #include "util/u_vector.h"
+ #include "util/format/u_formats.h"
+@@ -1482,6 +1483,7 @@ get_back_bo(struct dri2_egl_surface *dri2_surf,
+  * unused buffers being kept.
+  */
+ #define BUFFER_TRIM_AGE_HYSTERESIS 20
++#define BUFFER_TRIM_TIME_HYSTERESIS_NS 60000000000ll
+ 
+ static int
+ update_buffers(struct dri2_egl_surface *dri2_surf,
+@@ -1513,6 +1515,8 @@ update_buffers(struct dri2_egl_surface *dri2_surf,
+       return -1;
+    }
+ 
++   int64_t now = os_time_get_nano();
++
+    /* If we have an extra unlocked buffer at this point, we had to do triple
+     * buffering for a while, but now can go back to just double buffering.
+     * That means we can free any unlocked buffer now. To avoid toggling between
+@@ -1521,7 +1525,9 @@ update_buffers(struct dri2_egl_surface *dri2_surf,
+    for (int i = 0; i < ARRAY_SIZE(dri2_surf->color_buffers); i++) {
+       if (!dri2_surf->color_buffers[i].locked &&
+           dri2_surf->color_buffers[i].wayland_buffer.buffer &&
+-          dri2_surf->color_buffers[i].age > BUFFER_TRIM_AGE_HYSTERESIS) {
++          dri2_surf->color_buffers[i].age > BUFFER_TRIM_AGE_HYSTERESIS &&
++          now - dri2_surf->color_buffers[i].last_used >
++             BUFFER_TRIM_TIME_HYSTERESIS_NS) {
+          loader_wayland_buffer_destroy(&dri2_surf->color_buffers[i].wayland_buffer);
+          dri2_destroy_image(dri2_surf->color_buffers[i].dri_image);
+          if (dri2_dpy->fd_render_gpu != dri2_dpy->fd_display_gpu)
+@@ -1861,6 +1867,7 @@ dri2_wl_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw,
+    }
+ 
+    dri2_surf->back->age = 1;
++   dri2_surf->back->last_used = os_time_get_nano();
+    dri2_surf->current = dri2_surf->back;
+    dri2_surf->back = NULL;
+ 

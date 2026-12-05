@@ -11,7 +11,7 @@
   alsaforce,
 }:
 writeShellApplication {
-  name = "osu-run";
+  name = "launch-wrapper";
   runtimeInputs = [
     alsa-utils
     coreutils
@@ -24,5 +24,5 @@ writeShellApplication {
   text = ''
     ALSAFORCE=${lib.getExe alsaforce}
   ''
-  + builtins.readFile ./osu-run.sh;
+  + builtins.readFile ./launch-wrapper.sh;
 }
