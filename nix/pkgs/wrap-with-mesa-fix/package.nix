@@ -2,7 +2,8 @@
   lib,
   writeShellApplication,
   mesa,
-  osu-lazer-launcher,
+  pkg,
+  name ? pkg.name,
 }:
 let
   # Wayland EGL frees a spare buffer 20 swaps after its last use, which at osu's frame rates is a
@@ -13,9 +14,9 @@ let
   });
 in
 writeShellApplication {
-  name = "launcher-with-amd-stutter-fix";
+  name = "${name}-with-mesa-fix";
   text = ''
     export __EGL_VENDOR_LIBRARY_FILENAMES=${mesa-with-fix}/share/glvnd/egl_vendor.d/50_mesa.json
-    exec ${lib.getExe osu-lazer-launcher} "$@"
+    exec ${lib.getExe pkg} "$@"
   '';
 }

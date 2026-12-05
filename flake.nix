@@ -1,7 +1,7 @@
 {
   inputs = {
-    # Try `--override-input nixpkgs nixpkgs` if the build fails.
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs-mesa-pin.url = "github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230"; # (2026-12-01) Pin mesa so it doesn't get rebuild that often.
 
     alsaforce.url = "github:rszyma/alsaforce";
     alsaforce.inputs.nixpkgs.follows = "nixpkgs";
@@ -14,25 +14,40 @@
   };
 
   outputs =
-    inputs@{ self, ... }:
+    inputs@{ ... }:
     let
       system = "x86_64-linux";
       pkgs = import inputs.nixpkgs {
         inherit system;
         config.allowUnfreePredicate = pkg: inputs.nixpkgs.lib.getName pkg == "osu-lazer";
       };
+      wrapWithMesaFix =
+        pkg:
+        pkgs.callPackage ./nix/pkgs/wrap-with-mesa-fix/package.nix {
+          inherit pkg;
+          inherit (inputs.nixpkgs-mesa-pin.legacyPackages.${system}) mesa;
+        };
+      wrapWithParamPicker =
+        pkg:
+        pkgs.callPackage ./nix/pkgs/wrap-with-param-picker/package.nix {
+          inherit pkg;
+          inherit (inputs.alsaforce.packages.${system}) alsaforce;
+        };
     in
     {
-      packages.${system} = {
-        default = self.packages.${system}.launcher;
+      packages.${system} = rec {
+        default = launcher;
 
-        # Launcher for modified osu!lazer with performance patches.
+        # Modified osu!lazer with performance patches.
         # No online functionality due to build from source.
         # Compiles pretty quickly - 1-2 minutes max.
-        launcher = pkgs.callPackage ./nix/pkgs/osu-lazer-launcher/package.nix {
-          inherit (self.packages.${system}) launch-wrapper;
-          osu-lazer = self.packages.${system}.osu-lazer-source-patched;
+        osu-lazer-source-patched = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
+          osuSrc = inputs.osu-with-patches;
+          osuFrameworkSrc = inputs.osu-framework-with-patches;
         };
+
+        # Patched osu with param picker pre-launch.
+        launcher = wrapWithParamPicker osu-lazer-source-patched;
 
         # The launcher like the above, but additionally with a fix for 1-frame
         # microstutters (up to 16ms, depending on refresh rate), which happen specifically
@@ -42,26 +57,7 @@
         # - AMD GPU + Mesa + EGL (openGL)
         # - a frame limiter well above the refresh rate (higher == worse)
         # It takes a while to compile: 5 to 20 minutes depending on CPU.
-        launcher-with-amd-stutter-fix =
-          pkgs.callPackage ./nix/pkgs/launcher-with-amd-stutter-fix/package.nix
-            {
-              inherit (self.packages.${system}) osu-lazer-launcher;
-            };
-
-        ####------------------####
-        #### Components below ####
-        ####------------------####
-
-        # The launcher without a game: `launch-wrapper OSU [ARGS...]` runs any osu command.
-        launch-wrapper = pkgs.callPackage ./nix/pkgs/launch-wrapper/package.nix {
-          inherit (inputs.alsaforce.packages.${system}) alsaforce;
-        };
-
-        # osu and osu-framework built from the branches in the osu-with-patches and osu-framework-with-patches inputs.
-        osu-lazer-source-patched = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
-          osuSrc = inputs.osu-with-patches;
-          osuFrameworkSrc = inputs.osu-framework-with-patches;
-        };
+        launcher-with-mesa-fix = wrapWithMesaFix launcher;
       };
     };
 }

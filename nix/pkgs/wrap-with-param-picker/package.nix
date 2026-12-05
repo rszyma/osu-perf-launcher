@@ -9,9 +9,11 @@
   psmisc, # fuser
   wireplumber, # wpctl
   alsaforce,
+  pkg,
+  name ? pkg.name,
 }:
 writeShellApplication {
-  name = "launch-wrapper";
+  name = "${name}-with-param-picker";
   runtimeInputs = [
     alsa-utils
     coreutils
@@ -22,6 +24,7 @@ writeShellApplication {
     wireplumber
   ];
   text = ''
+    set -- "${lib.getExe pkg}"
     ALSAFORCE=${lib.getExe alsaforce}
   ''
   + builtins.readFile ./launch-wrapper.sh;
