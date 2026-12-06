@@ -12,6 +12,7 @@
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128)
 #   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
 #   OSU_FRAMEWORK_FRAME_PACING=1|0
+#   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
 # Without a terminal, the remembered picks are used. The audio device must
 # then be remembered (or set) and plugged in.
 
@@ -24,6 +25,7 @@ SAVED_PERIOD="$STATE/period"
 SAVED_BUFFER="$STATE/buffer"
 SAVED_UPDATE_RATE="$STATE/update-rate"
 SAVED_FRAME_PACING="$STATE/frame-pacing"
+SAVED_PACING_SLOTS="$STATE/pacing-slots"
 # osu's own sample rate, period and buffer (in ms), which stay when the
 # variables are not set.
 DEFAULT_RATE=44100
@@ -332,6 +334,35 @@ pick_frame_pacing() {
   [ -z "$saved" ] || export OSU_FRAMEWORK_FRAME_PACING="$saved"
 }
 
+# --- frames per refresh -----------------------------------------------------
+
+# The most frames the frame pacing draws per refresh. Unset, as many as fit and
+# the frame limiter allows, up to 8. The llm-perf-patches branch of
+# osu-framework reads it, the release does not.
+PACING_SLOTS_RANGE="1..8"
+
+# shellcheck disable=SC2329 # called by pick_number
+check_pacing_slots() { [[ $1 =~ ^[1-8]$ ]]; }
+
+# Fewer is listed first: with VRR, a late frame without a backup only delays the refresh.
+# shellcheck disable=SC2329 # called by pick_number
+rank_pacing_slots() { echo "$((-$1))"; }
+
+# shellcheck disable=SC2329 # called by pick_number
+describe_pacing_slots() {
+  case "$1" in
+    unset) echo "unlimited, up to framerate limit. Recommended for non-VRR" ;;
+    1) echo "no backups: Recommended for VRR" ;;
+    *) echo "maximum of $1 times the refresh rate (so a late frame costs 1/$1 of a refresh)" ;;
+  esac
+}
+
+pick_pacing_slots() {
+  MENU_HEADER="Max number of slots for frame pacer. With a compositor with VRR-backstopped JIT late rendering supporrt always pick 1, since it just wastes resources otherwise."$'\n'"In other cases, Unset is recommended as higher slots number makes osu frame pacer overshoot smoother." \
+    pick_number OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS "$SAVED_PACING_SLOTS" "frames per refresh" 8 \
+    check_pacing_slots "$PACING_SLOTS_RANGE" describe_pacing_slots rank_pacing_slots 1 2 3 4
+}
+
 # KEY -> CARD_INDEX and BASS_NAME. Warns when an earlier device has the same
 # BASS name: osu picks the first device with that name.
 resolve_device() {
@@ -471,6 +502,7 @@ pick_period
 [ -z "${ALSAFORCE_PERIOD:-}" ] || pick_buffer
 pick_update_rate
 pick_frame_pacing
+[ "${OSU_FRAMEWORK_FRAME_PACING:-}" = 0 ] || pick_pacing_slots
 
 period="${ALSAFORCE_PERIOD:+$ALSAFORCE_PERIOD frames}"
 buffer="${ALSAFORCE_BUFFER:+$ALSAFORCE_BUFFER frames}"
@@ -483,6 +515,7 @@ else
 fi
 [ -z "${OSU_FRAMEWORK_MAXIMUM_FPS:-}" ] || info "updating at up to $OSU_FRAMEWORK_MAXIMUM_FPS Hz"
 [ "${OSU_FRAMEWORK_FRAME_PACING:-}" != 0 ] || info "frame pacing off"
+[ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
 
 # Bash runs a trap only after a foreground command ends. `wait` returns at
 # once on a trapped signal, so the signal goes on to the game and the loop

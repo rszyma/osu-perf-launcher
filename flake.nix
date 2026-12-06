@@ -11,6 +11,9 @@
 
     osu-framework-with-patches.url = "github:rszyma/osu-framework/llm-perf-patches";
     osu-framework-with-patches.flake = false;
+
+    lazer-tracking.url = "github:rszyma/lazer-tracking";
+    lazer-tracking.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -59,6 +62,10 @@
         # - a frame limiter well above the refresh rate (higher == worse)
         # It takes a while to compile: 5 to 20 minutes depending on CPU.
         launcher-with-mesa-fix = wrapWithMesaFix launcher;
+
+        # Stock osu for comparison. From the pickers only the freq/period/buffer options work.
+        stock-osu-lazer = wrapWithParamPicker inputs.lazer-tracking.packages.${system}.lazer;
+        stock-osu-lazer-with-mesa-fix = wrapWithMesaFix (stock-osu-lazer);
       };
     };
 }
