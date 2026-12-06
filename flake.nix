@@ -1,7 +1,7 @@
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    nixpkgs-mesa-pin.url = "github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230"; # (2026-12-01) Pin mesa so it doesn't get rebuild that often.
+    nixpkgs-mesa-pin.url = "github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230"; # (2026-12-01) Pin mesa so it doesn't get rebuilt that often.
 
     alsaforce.url = "github:rszyma/alsaforce";
     alsaforce.inputs.nixpkgs.follows = "nixpkgs";
@@ -53,7 +53,8 @@
         # microstutters (up to 16ms, depending on refresh rate), which happen specifically
         # when all of the following criteria are met:
         # - wayland compositor with direct scanout
-        # - compositor which that leaves little time before each vblank (with a JIT rendering, e.g. Kwin, Mutter)
+        # - compositor which that leaves little time before each vblank (with a JIT rendering, e.g.
+        #  Mutter's "dynamic max render time", KWin's latency setting.)
         # - AMD GPU + Mesa + EGL (openGL)
         # - a frame limiter well above the refresh rate (higher == worse)
         # It takes a while to compile: 5 to 20 minutes depending on CPU.

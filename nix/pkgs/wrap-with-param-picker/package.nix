@@ -24,7 +24,7 @@ writeShellApplication {
     wireplumber
   ];
   text = ''
-    set -- "${lib.getExe pkg}"
+    set -- ${lib.escapeShellArg (lib.getExe pkg)} "$@"
     ALSAFORCE=${lib.getExe alsaforce}
   ''
   + builtins.readFile ./launch-wrapper.sh;

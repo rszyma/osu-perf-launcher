@@ -1,4 +1,4 @@
-# Usage: launch-wrapper OSU [OSU ARGS...]
+# Arguments: OSU [OSU ARGS...]. The package puts the wrapped osu command first.
 #
 # Picks an ALSA playback device, a sample rate, a period size and a buffer
 # size, points osu at the device, takes its card from PipeWire, and runs the
@@ -32,7 +32,7 @@ DEFAULT_BUFFER_MS=20
 # osu-framework keeps its settings, the audio device among them, here.
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
 
-info() { printf 'launch-wrapper: %s\n' "$*" >&2; }
+info() { printf 'osu-perf-launcher: %s\n' "$*" >&2; }
 die() {
   info "$*"
   exit 1
@@ -446,7 +446,7 @@ cleanup() {
 
 # --- main -------------------------------------------------------------------
 
-[ "$#" -ge 1 ] || die "usage: launch-wrapper OSU [OSU ARGS...]"
+[ "$#" -ge 1 ] || die "no osu command given"
 command -v "$1" >/dev/null || die "$1: command not found"
 
 TMP="" # half-written framework.ini
