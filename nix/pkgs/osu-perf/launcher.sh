@@ -1,9 +1,9 @@
-# Usage: osu-perf [OSU ARGS...]
+# Usage: osu-perf [--profile NAME] [--hold] [OSU ARGS...]
 #        osu-perf doctor [--pid PID]
 #
-# Shows on one screen (gum) how to build osu and its latency settings, builds
-# osu with the system's nix from the flake $SELF_FLAKE (set by the package, or
-# another one picked on the screen), and runs it. The runtime part: points osu at
+# Shows on one screen how to build osu and its latency settings, builds osu
+# with the system's nix from the flake $SELF_FLAKE (the one of the package),
+# and runs it. The runtime part: points osu at
 # the picked ALSA playback device, takes its card from PipeWire, and runs osu
 # with alsaforce ($ALSAFORCE), which forces the sample rate, period and buffer on
 # the device. The card goes back to PipeWire when the game exits.
@@ -12,7 +12,7 @@
 #   OSU_PERF_LAUNCHER_CARD=ID[,DEV]  (e.g. DX1 or DX1,0; skip to not set one)
 #   ALSAFORCE_RATE=HZ                (e.g. 192000)
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
-#   ALSAFORCE_BUFFER=FRAMES          (e.g. 128)
+#   ALSAFORCE_BUFFER=FRAMES          (e.g. 128; else the picked periods × period)
 #   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
 #   OSU_FRAMEWORK_FRAME_PACING=1|0
 #   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
@@ -27,7 +27,10 @@ case "${1:-}" in
     exec "$DOCTOR" "$@"
     ;;
   -h | --help)
-    echo "usage: osu-perf [OSU ARGS...]     pick the build and settings, then build and run osu"
+    echo "usage: osu-perf [--profile NAME] [OSU ARGS...]"
+    echo "                pick the build and settings, then build and run osu;"
+    echo "                each profile keeps its own picks (a new name starts with the defaults)"
+    echo "       --hold   after a failure, wait for Enter before closing the terminal"
     echo "       osu-perf doctor [--pid PID] check the system and a running osu for latency settings"
     exit 0
     ;;
@@ -35,12 +38,11 @@ esac
 
 # The directory and the card file keep the launcher's old names, so earlier picks stay.
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/osu-perf-launcher"
-# osu's own sample rate, period and buffer (in ms), osu-framework's update
+# osu's own sample rate and period (in ms), osu-framework's update
 # rate, and the most frames per refresh of its frame pacing. They stay when the
 # variables are not set.
 DEFAULT_RATE=44100
 DEFAULT_PERIOD_MS=10
-DEFAULT_BUFFER_MS=20
 DEFAULT_UPDATE_RATE=1000
 DEFAULT_PACING_SLOTS=8
 # osu-framework keeps its settings, the audio device among them, here.
@@ -53,6 +55,29 @@ die() {
 }
 
 have_terminal() { [ -t 0 ] && [ -t 2 ]; }
+
+# --profile NAME picks the profile; --hold keeps the terminal open after a
+# failure, for starts from a desktop entry. The other arguments go to osu.
+PROFILE_ARG="" HOLD="" NO_HOLD=""
+PROFILE_PICKED=0 # 1 once a profile is picked on the screen
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --profile)
+      [ "$#" -ge 2 ] || die "--profile needs a name"
+      PROFILE_ARG="$2"
+      shift 2
+      ;;
+    --profile=*)
+      PROFILE_ARG="${1#--profile=}"
+      shift
+      ;;
+    --hold)
+      HOLD=1
+      shift
+      ;;
+    *) break ;;
+  esac
+done
 
 # A desktop notification, for starts without a terminal.
 notify() {
@@ -85,64 +110,67 @@ done < <(list_devices)
 # --- settings ---------------------------------------------------------------
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
-BUILD_IDS=(recipes osu osu_src fw_src mesa nixpkgs)
-RUNTIME_IDS=(device rate period buffer update pacing slots gamemode)
+BUILD_IDS=(osu osu_src fw_src mesa)
+RUNTIME_IDS=(device rate period periods update pacing slots gamemode)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
-  [recipes]="Recipes" [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
-  [mesa]="Mesa fix" [nixpkgs]="nixpkgs"
-  [device]="Audio device" [rate]="Sample rate" [period]="Period size" [buffer]="Buffer size"
+  [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
+  [mesa]="Mesa fix"
+  [device]="ALSA device" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
   [update]="Update rate" [pacing]="Frame pacing" [slots]="Frames per refresh" [gamemode]="Gamemode"
 )
 declare -A WHAT=(
-  [recipes]="recipes" [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
-  [mesa]="Mesa fix" [nixpkgs]="nixpkgs"
-  [device]="audio device" [rate]="sample rate" [period]="period size" [buffer]="buffer size"
+  [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
+  [mesa]="Mesa fix"
+  [device]="audio device" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [update]="update rate" [pacing]="frame pacing" [slots]="frames per refresh" [gamemode]="gamemode"
 )
-# The variables which fix a setting. The build settings have none.
+# The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
+# fixes the periods (see load).
 declare -A ENV_VAR=(
   [device]=OSU_PERF_LAUNCHER_CARD [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
-  [buffer]=ALSAFORCE_BUFFER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [pacing]=OSU_FRAMEWORK_FRAME_PACING
+  [update]=OSU_FRAMEWORK_MAXIMUM_FPS [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE
 )
 # The files of the remembered picks.
 declare -A FILE=(
-  [recipes]=recipes [osu]=osu [osu_src]=osu-source [fw_src]=framework-source
-  [mesa]=mesa-fix [nixpkgs]=nixpkgs
-  [device]=soundcard [rate]=rate [period]=period [buffer]=buffer
+  [osu]=osu [osu_src]=osu-source [fw_src]=framework-source
+  [mesa]=mesa-fix
+  [device]=soundcard [rate]=rate [period]=period [periods]=periods
   [update]=update-rate [pacing]=frame-pacing [slots]=pacing-slots [gamemode]=gamemode
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
 declare -A RANGE=(
-  [rate]="8000..384000 Hz" [period]="8..8192 frames" [buffer]="16..65536 frames"
+  [rate]="8000..384000 Hz" [period]="8..8192 frames" [periods]="2..16"
   [update]="60..10000 Hz" [slots]="1..8"
 )
 declare -A HELP=(
-  [recipes]="The flake with the build recipes (flake.nix): its osu, framework and nixpkgs inputs are the \"locked\" choices below.
-built-in is the flake this launcher came from; GitHub is its latest version; a local checkout is for working on the recipes."
-  [osu]="The patched build compiles osu and osu-framework from the branches with the latency patches (1-2 minutes after a change).
-It has no online functionality. The release is the stock osu!lazer, for comparison: only the audio settings apply to it."
-  [osu_src]="Where the osu code comes from. GitHub latest builds the newest commit of the branch in flake.lock, without a relock.
+  [osu]="installed runs the osu! in \$PATH without a build; the screen tells from its nix store path whether it is official.
+lazer-tracking is ppy's official build of the newest osu!lazer release, repackaged by the lazer-tracking flake; it submits scores. For comparison: only the audio settings apply to it.
+patched is unofficial: osu and osu-framework with the latency patches, from the sources in the rows below, built here (1-2 minutes after a change).
+It can log in, but its scores are not submitted, so they give no pp."
+  [osu_src]="Where the osu code comes from. The first choice builds the newest commit of the branch in flake.lock, without a relock;
+the second builds the commit in flake.lock.
 A local clone builds a branch of it as committed; its working tree also takes uncommitted changes of tracked files.
-For the release, GitHub latest is the newest release."
+A flake ref builds what it names, e.g. github:owner/repo/branch."
   [fw_src]="Where the osu-framework code comes from, as for osu."
   [mesa]="Patched Mesa against stutters with direct scanout on AMD (see PERF_RESEARCH.md). Building it takes 5-20 minutes.
-pinned builds it from a pinned nixpkgs, so it rebuilds rarely, but it is not the Mesa of the system: if they drift too far
-apart (libdrm, LLVM), osu can fail to start or fall back to software rendering. system builds it from the nixpkgs row below,
-so it matches, but rebuilds after Mesa updates."
-  [nixpkgs]="system uses the system's nixpkgs (the flake registry entry \"nixpkgs\"), so osu shares libraries with the system
-and needs fewer downloads and builds. locked uses the one in the recipes' flake.lock."
+\"on, pinned nixpkgs\" builds it from a pinned nixpkgs, so it rebuilds rarely, but it is not the Mesa of the system: if they drift too far
+apart (libdrm, LLVM), osu can fail to start or fall back to software rendering. \"on, system nixpkgs\" builds it from the system's nixpkgs
+(the flake registry entry \"nixpkgs\"), so it matches, but rebuilds after Mesa updates."
   [device]="A picked card is set as osu's output device before it starts, and PipeWire lets go of the card while osu runs.
 Nothing else can play on it until the game closes."
   [rate]="A higher rate makes a period of the same number of frames shorter, but the gain is small at best and depends on the card.
 A rate the card does not support falls back to another one, which can be worse
 (\`osu-perf doctor\` shows the rate the card got while osu runs). If unsure, leave it unset."
   [period]="The game writes audio once per period. Shorter periods give it less time to write the next one.
-The latency comes from the buffer."
-  [buffer]="Smaller buffers play hit sounds sooner, but too small ones crackle or pop, sometimes only under CPU load
-and as rarely as once a minute or two: play a few full maps before you keep one. Most cards need at least 2 periods."
+The latency comes from the buffer (the row below), a whole number of periods.
+At default, osu keeps its own period and buffer, and the buffer row does not apply."
+  [periods]="The buffer, in periods of the period size above. osu keeps it nearly full, so hit sounds wait about its length.
+Fewer periods play hit sounds sooner, but can crackle or pop, sometimes only under CPU load and as rarely as once a minute or two:
+play a few full maps before you keep a setting. Almost all cards need at least 2: with 1 there is nothing to play while
+the game writes."
   [update]="Higher rates make input wait less for the next frame, at the cost of more CPU and GPU time.
 With a frame limiter of Unlimited, or a limit at or above this rate, each frame is also drawn right away.
 Only the patched build reads it."
@@ -156,17 +184,16 @@ Otherwise leave it unset: extra frames make a late frame cost less."
 Its renice and ioprio settings also apply to osu."
 )
 
-declare -A VAL=() ORIGIN=() FIXED=()
+# SAVED: the values at the start, to show what changed since.
+declare -A VAL=() ORIGIN=() FIXED=() SAVED=() SAVED_ORIGIN=()
 
 # The regex comes first: shell arithmetic runs code hidden in other text.
 check() {
   local v="$2"
   case "$1" in
-    recipes) [[ $v == self || $v == github || $v == local:/* ]] ;;
-    osu) [[ $v == source || $v == release ]] ;;
-    osu_src | fw_src) [[ $v == github || $v == locked || $v =~ ^branch:/.+@[^@]+$ || $v == tree:/* ]] ;;
+    osu) [[ $v == source || $v == release || $v == path ]] ;;
+    osu_src | fw_src) [[ $v == github || $v == locked || $v =~ ^branch:/.+@[^@]+$ || $v == tree:/* || $v =~ ^ref:[a-z][a-z0-9+]*:[^[:space:]]+$ ]] ;;
     mesa) [[ $v == off || $v == pinned || $v == system ]] ;;
-    nixpkgs) [[ $v == system || $v == locked ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
     pacing | gamemode) [[ $v =~ ^[01]$ ]] ;;
     *)
@@ -174,7 +201,7 @@ check() {
       case "$1" in
         rate) [[ $v =~ ^[1-9][0-9]{3,5}$ ]] && [ "$v" -ge 8000 ] && [ "$v" -le 384000 ] ;;
         period) [[ $v =~ ^[1-9][0-9]{0,3}$ ]] && [ "$v" -ge 8 ] && [ "$v" -le 8192 ] ;;
-        buffer) [[ $v =~ ^[1-9][0-9]{1,4}$ ]] && [ "$v" -ge 16 ] && [ "$v" -le 65536 ] ;;
+        periods) [[ $v =~ ^[1-9][0-9]?$ ]] && [ "$v" -ge 2 ] && [ "$v" -le 16 ] ;;
         update) [[ $v =~ ^[1-9][0-9]{1,4}$ ]] && [ "$v" -ge 60 ] && [ "$v" -le 10000 ] ;;
         slots) [[ $v =~ ^[1-8]$ ]] ;;
         *) false ;;
@@ -189,13 +216,67 @@ rate() { if is_number "${VAL[rate]}"; then echo "${VAL[rate]}"; else echo "$DEFA
 # Whether the setting applies with the other picks.
 visible() {
   case "$1" in
-    fw_src) [ "${VAL[osu]}" = source ] ;;
-    # With osu's 10 ms period, osu's own buffer is the smallest that fits.
-    buffer) is_number "${VAL[period]}" ;;
-    slots) [ "${VAL[pacing]}" != 0 ] ;;
+    osu_src | fw_src) [ "${VAL[osu]}" = source ] ;;
+    periods) is_number "${VAL[period]}" ;;
+    # Settings of the patched osu-framework: only the patched build gets them.
+    update | pacing) reads_framework_settings ;;
+    slots) reads_framework_settings && [ "${VAL[pacing]}" != 0 ] ;;
+    gamemode) [ -z "$(no_gamemode)" ] ;;
     *) true ;;
   esac
 }
+
+# Why a setting does not apply with the other picks, for its greyed-out row.
+unused_because() {
+  case "$1" in
+    osu_src | fw_src) echo "only for the patched osu" ;;
+    periods) echo "only with a period size set" ;;
+    update | pacing) echo "only for the patched osu" ;;
+    slots)
+      if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only with frame pacing on"; fi
+      ;;
+    gamemode) no_gamemode ;;
+  esac
+}
+
+# Why gamemoderun cannot start osu; empty if it can. The gamemoderun of the
+# system must match the gamemoded which it runs, so the launcher has none.
+no_gamemode() {
+  if [[ ${LD_PRELOAD:-} == *libgamemodeauto* ]]; then
+    echo "on already: the launcher runs under gamemoderun"
+  elif ! command -v gamemoderun >/dev/null; then
+    echo "needs gamemoderun in \$PATH (on NixOS: programs.gamemode.enable)"
+  fi
+}
+
+# The flake input of a source row.
+src_input() { if [ "$1" = osu_src ]; then echo osu-with-patches; else echo osu-framework-with-patches; fi; }
+
+# The label of the GitHub sources, as flake refs: the branch, e.g.
+# github:rszyma/osu/llm-perf-patches, or for the locked commit its short rev,
+# e.g. github:rszyma/osu/1a2b3c4 (nix itself needs the full rev).
+src_label() {
+  local input ref rev
+  input="$(src_input "$1")"
+  ref="$(original_ref "$input")" || ref="$input"
+  [ "$2" = locked ] || {
+    echo "$ref"
+    return
+  }
+  rev="$(jq -r --arg n "$input" '.nodes[$n].locked.rev // empty' "${SELF_FLAKE#path:}/flake.lock" 2>/dev/null)" || rev=""
+  if [ -z "$rev" ]; then
+    echo "$ref, locked"
+  elif [[ $ref =~ ^(github:[^/]+/[^/]+) ]]; then
+    echo "${BASH_REMATCH[1]}/${rev:0:7}"
+  else
+    echo "$ref?rev=${rev:0:7}"
+  fi
+}
+
+# A warning, in yellow.
+warn() { printf '\e[33m⚠ %s\e[0m' "$1"; }
+# A good sign, with a green check.
+good() { printf '\e[32m✔\e[0m %s' "$1"; }
 
 # Why the setting cannot be changed; fails if it can.
 lock() {
@@ -206,12 +287,6 @@ lock() {
   else
     return 1
   fi
-}
-
-# Without a picked buffer, a buffer of two periods: most cards need at least that many.
-default_buffer() {
-  [ "${ORIGIN[buffer]}" = default ] || return 0
-  if is_number "${VAL[period]}"; then VAL[buffer]=$((VAL[period] * 2)); else VAL[buffer]="unset"; fi
 }
 
 # Reads the variables and the remembered picks. With a terminal, settings
@@ -232,8 +307,8 @@ load() {
       VAL[$id]="$v" ORIGIN[$id]=env
       continue
     fi
-    [ -r "$STATE/${FILE[$id]}" ] || continue
-    read -r v <"$STATE/${FILE[$id]}" || true
+    [ -r "$(settings_dir)/${FILE[$id]}" ] || continue
+    read -r v <"$(settings_dir)/${FILE[$id]}" || true
     case "$id" in
       device) v="${v/ /,}" ;;                # "<card id> <device>" in the file
       *) [ "$v" != default ] || v="unset" ;; # its name in earlier versions
@@ -249,11 +324,9 @@ load() {
   for id in "${IDS[@]}"; do
     [ "${ORIGIN[$id]}" = default ] || continue
     case "$id" in
-      recipes) VAL[$id]=self ;;
-      osu) VAL[$id]=source ;;
+      osu) VAL[$id]=path ;;
       osu_src | fw_src) VAL[$id]=locked ;;
       mesa) VAL[$id]=off ;;
-      nixpkgs) VAL[$id]=system ;;
       device)
         have_terminal ||
           die "no remembered audio device: start osu-perf once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
@@ -262,18 +335,30 @@ load() {
       # Unset, the patched osu-framework turns it on.
       pacing) if have_terminal; then VAL[$id]=1; else VAL[$id]=""; fi ;;
       gamemode) if have_terminal; then VAL[$id]=1; else VAL[$id]=0; fi ;;
+      # Most cards need at least 2.
+      periods) VAL[$id]=2 ;;
       *) VAL[$id]="unset" ;;
     esac
   done
-  # Without a terminal, a buffer which is neither set nor remembered stays osu's.
-  ! have_terminal || default_buffer
 
-  # The gamemoderun of the system must match the gamemoded which it runs.
-  if [[ ${LD_PRELOAD:-} == *libgamemodeauto* ]]; then
-    VAL[gamemode]=0 FIXED[gamemode]="on already: the launcher runs under gamemoderun"
-  elif ! command -v gamemoderun >/dev/null; then
-    VAL[gamemode]=0 FIXED[gamemode]="gamemoderun not found (on NixOS: programs.gamemode.enable)"
+  # Earlier versions kept a buffer size in frames: it becomes whole periods.
+  local buffer=""
+  if [ "${ORIGIN[periods]}" = default ] && is_number "${VAL[period]}" &&
+    [ -r "$(settings_dir)/buffer" ]; then
+    read -r buffer <"$(settings_dir)/buffer" || true
+    if [[ $buffer =~ ^[1-9][0-9]{0,4}$ ]]; then
+      v=$((buffer / VAL[period]))
+      [ "$v" -ge 2 ] || v=2
+      [ "$v" -le 16 ] || v=16
+      VAL[periods]="$v" ORIGIN[periods]=remembered
+    fi
   fi
+  # ALSAFORCE_BUFFER fixes the buffer in frames, so the buffer row only shows it.
+  if [ -n "${ALSAFORCE_BUFFER:-}" ]; then
+    [[ $ALSAFORCE_BUFFER =~ ^[1-9][0-9]{1,4}$ ]] || die "ALSAFORCE_BUFFER=$ALSAFORCE_BUFFER is not a buffer size in frames"
+    FIXED[periods]="set by ALSAFORCE_BUFFER=$ALSAFORCE_BUFFER frames"
+  fi
+
 }
 
 # ms FRAMES RATE: prints the length in ms, e.g. "1.33 ms".
@@ -288,17 +373,31 @@ tilde() { if [[ $1 == "$HOME"/* ]]; then echo "~${1#"$HOME"}"; else echo "$1"; f
 # How the screen shows value V: "on" and "off" for 1 and 0, short paths.
 label() {
   case "$1:$2" in
-    recipes:self) echo built-in ;;
-    recipes:github) echo GitHub ;;
-    recipes:local:*) tilde "${2#local:}" ;;
-    *_src:github) echo "GitHub latest" ;;
+    osu:source) echo patched ;;
+    osu:release) echo lazer-tracking ;;
+    osu:path)
+      case "$(path_kind)" in
+        official | patched | unofficial) echo "installed, $(path_kind)" ;;
+        *) echo installed ;;
+      esac
+      ;;
+    mesa:off) echo off ;;
+    mesa:pinned) echo "on, pinned nixpkgs" ;;
+    mesa:system) echo "on, system nixpkgs" ;;
+    device:skip) echo "as set in osu" ;;
+    *_src:github | *_src:locked) src_label "$1" "$2" ;;
     *_src:branch:*)
       local v="${2#branch:}"
       echo "$(tilde "${v%@*}") @ ${v##*@}"
       ;;
     *_src:tree:*) echo "$(tilde "${2#tree:}") (working tree)" ;;
+    *_src:ref:*) echo "${2#ref:}" ;;
     pacing:1 | gamemode:1) echo on ;;
     pacing:0 | gamemode:0) echo off ;;
+    rate:unset | period:unset | update:unset | slots:unset) echo default ;;
+    rate:* | update:*) echo "$2 Hz" ;;
+    period:*) echo "$2 frames" ;;
+    periods:*) echo "$2 periods" ;;
     *:) echo - ;;
     *) echo "$2" ;;
   esac
@@ -309,47 +408,53 @@ describe() {
   local id="$1" v="$2"
   frames() { echo "$1 frames = $(ms "$1" "$(rate)") at $(rate) Hz"; }
   case "$id:$v" in
-    recipes:self) echo "the flake this launcher came from" ;;
-    recipes:github) echo "$UPSTREAM_FLAKE, latest" ;;
-    recipes:local:*) echo "local checkout, uncommitted changes included" ;;
-    recipes:"<local>") echo "a local checkout…" ;;
-    osu:source) echo "patched, built from source" ;;
-    osu:release) echo "the stock release" ;;
-    osu_src:branch:* | osu_src:tree:*) [ "${VAL[osu]}" = source ] || {
-      echo "for the patched build only: the release uses the commit in flake.lock"; return
-    } ;;&
-    *_src:github) echo "the newest commit of the branch in flake.lock" ;;
-    *_src:locked) echo "the commit in flake.lock" ;;
+    osu:source) echo "unofficial: latency patches from $(label osu_src "${VAL[osu_src]}") + $(label fw_src "${VAL[fw_src]}"), built from source  $(warn "scores are not submitted: no pp")" ;;
+    osu:release) echo "ppy's official build, newest release, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub")" ;;
+    osu:path)
+      case "$(path_kind)" in
+        missing) warn "no osu! in \$PATH" ;;
+        official) path_osu ;;
+        unknown) echo "$(path_osu), a build of unknown origin" ;;
+        *) echo "$(path_osu)  $(warn "scores are not submitted: no pp")" ;;
+      esac
+      ;;
+    *_src:github) echo "the newest commit of the branch on GitHub" ;;
+    *_src:locked) echo "the commit in the launcher's flake.lock" ;;
     *_src:branch:*) echo "a branch of a local clone, as committed" ;;
     *_src:tree:*) echo "a local clone with its uncommitted changes" ;;
     *_src:"<branch>") echo "a branch of a local clone…" ;;
     *_src:"<tree>") echo "the working tree of a local clone…" ;;
-    mesa:off) echo "the system's Mesa" ;;
-    mesa:pinned) echo "patched, from the pinned nixpkgs: rebuilds rarely, can mismatch the system" ;;
-    mesa:system) echo "patched, from the nixpkgs below: matches the system, rebuilds after Mesa updates" ;;
-    nixpkgs:system) echo "the system's: shares libraries with it" ;;
-    nixpkgs:locked) echo "the recipes' flake.lock" ;;
-    device:skip) echo "keep the device selected in osu" ;;
-    device:*) echo "${DEVICE_NAME[$v]:-not plugged in}" ;;
+    *_src:ref:*) echo "a flake ref, as typed" ;;
+    *_src:"<ref>") echo "a flake ref, typed…" ;;
+    mesa:off) echo "the system's Mesa, unpatched" ;;
+    mesa:pinned) echo "patched; rebuilds rarely, can mismatch the system's Mesa" ;;
+    mesa:system) echo "patched; matches the system's Mesa, rebuilds after its updates" ;;
+    device:skip) echo "osu's output device setting stays as it is" ;;
+    device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
     rate:unset) echo "osu's $DEFAULT_RATE Hz" ;;
-    rate:*) echo "Hz" ;;
+    rate:*)
+      local plays=0
+      card_plays "$v" || plays=$?
+      case "$plays" in
+        0) good "the card supports this sample rate" ;;
+        1) warn "the card does not support this sample rate (it supports $(card_rates_text))" ;;
+        *) echo ;;
+      esac
+      ;;
     period:unset) echo "osu's $DEFAULT_PERIOD_MS ms" ;;
-    period:*) frames "$v" ;;
-    buffer:unset) echo "osu's $DEFAULT_BUFFER_MS ms, whatever the period" ;;
-    buffer:*)
-      if [ $((v % VAL[period])) = 0 ]; then
-        echo "$(frames "$v"), $((v / VAL[period])) periods"
-      else
-        echo "$(frames "$v"), not a whole number of periods"
-      fi
+    period:*) echo "$(ms "$v" "$(rate)") at $(rate) Hz" ;;
+    periods:*)
+      local p="${VAL[period]}"
+      is_number "$p" || p=$(($(rate) * DEFAULT_PERIOD_MS / 1000))
+      frames $((v * p))
       ;;
     # Input arrives at a random time, so it waits half a frame on average for the next one.
-    update:unset) echo "osu's $DEFAULT_UPDATE_RATE $(describe update "$DEFAULT_UPDATE_RATE")" ;;
-    update:*) echo "Hz: input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
+    update:unset) echo "osu's $DEFAULT_UPDATE_RATE Hz: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
+    update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
     pacing:1) echo "the shown frame is the newest it can be" ;;
     pacing:0) echo "frames as fast as the frame limiter allows" ;;
     pacing:*) echo "osu-framework's default (on)" ;;
-    slots:unset) echo "as many as the frame limiter allows, up to $DEFAULT_PACING_SLOTS. Recommended without VRR" ;;
+    slots:unset) echo "as many as the frame limiter allows, up to $DEFAULT_PACING_SLOTS. Recommended if VRR is unavailable" ;;
     slots:1) echo "no backups. Recommended with VRR" ;;
     slots:*) echo "at most $v times the refresh rate (so a late frame costs 1/$v of a refresh)" ;;
     gamemode:1) echo "start osu with gamemoderun" ;;
@@ -361,7 +466,7 @@ describe() {
 rank() {
   case "$1" in
     # Shorter is better: minus the length in µs at the picked sample rate.
-    period | buffer) echo "$((-$2 * 1000000 / $(rate)))" ;;
+    period) echo "$((-$2 * 1000000 / $(rate)))" ;;
     # Fewer first: with VRR, a late frame without a backup only delays the refresh.
     slots) echo "$((-$2))" ;;
     *) echo "$2" ;;
@@ -374,22 +479,13 @@ rank() {
 choices() {
   local id="$1" default values=() v r default_rank current
   case "$id" in
-    recipes)
-      printf '%s\n' self github
-      [[ ${VAL[recipes]} != local:* ]] || echo "${VAL[recipes]}"
-      echo "<local>"
-      return
-      ;;
-    osu) printf '%s\n' source release ;;
+    osu) printf "%s\n" path release source ;;
     osu_src | fw_src)
       printf '%s\n' github locked
-      # The release comes from GitHub only.
-      [ "$id:${VAL[osu]}" != osu_src:release ] || return 0
-      [[ ${VAL[$id]} != branch:* && ${VAL[$id]} != tree:* ]] || echo "${VAL[$id]}"
-      printf '%s\n' "<branch>" "<tree>"
+      [[ ${VAL[$id]} != branch:* && ${VAL[$id]} != tree:* && ${VAL[$id]} != ref:* ]] || echo "${VAL[$id]}"
+      printf '%s\n' "<branch>" "<tree>" "<ref>"
       ;;
     mesa) printf '%s\n' off pinned system ;;
-    nixpkgs) printf '%s\n' system locked ;;
     device)
       printf '%s\n' "${DEVICE_KEYS[@]}"
       check device "${VAL[device]}" || echo "${VAL[device]}"
@@ -400,9 +496,10 @@ choices() {
   case "$id" in
     rate) default=$DEFAULT_RATE values=(192000 96000 48000) ;;
     period) default=$(($(rate) * DEFAULT_PERIOD_MS / 1000)) values=(16 32 64 128 256 512 1024) ;;
-    buffer)
-      default=$(($(rate) * DEFAULT_BUFFER_MS / 1000))
-      values=($((VAL[period] * 2)) $((VAL[period] * 3)) $((VAL[period] * 4)))
+    periods)
+      printf '%s\n' 2 3 4
+      [[ ${VAL[periods]} == [234] ]] || echo "${VAL[periods]}"
+      return
       ;;
     update) default=$DEFAULT_UPDATE_RATE values=(2000 1500) ;;
     slots) default=$DEFAULT_PACING_SLOTS values=(1 2 3 4) ;;
@@ -426,36 +523,40 @@ problems() {
   if [ "$key" != skip ] && [ -z "${DEVICE_NAME[$key]+x}" ]; then
     echo "no playback device $key (see aplay -l); pick another one"
   fi
-  for id in recipes osu_src fw_src; do
-    visible "$id" && [ "$id:${VAL[osu]}" != osu_src:release ] || continue
+  if is_number "${VAL[rate]}" && ! card_plays "${VAL[rate]}"; then
+    [ $? = 2 ] || echo "${DEVICE_NAME[$key]} does not play ${VAL[rate]} Hz (it plays $(card_rates_text)); pick another rate"
+  fi
+  if [ "${VAL[osu]}" = path ] && ! path_osu >/dev/null; then
+    echo "no osu! in \$PATH; pick another osu"
+  fi
+  for id in osu_src fw_src; do
+    visible "$id" || continue
     path="$(clone_path "${VAL[$id]}")" || continue
     [ -d "$path" ] || echo "${TITLE[$id]}: $(tilde "$path") does not exist"
   done
 }
 
 # Writes the picks which differ from the remembered ones. Untouched defaults
-# stay unwritten, except the two which a launch without a terminal would not get
-# the same way: the device (else it fails) and the buffer that follows the period.
+# stay unwritten, except the device, which a launch without a terminal needs.
 remember() {
   local id v old
   for id in "${IDS[@]}"; do
     v="${VAL[$id]}"
     visible "$id" && ! lock "$id" >/dev/null && [ -n "$v" ] || continue
-    [ "${ORIGIN[$id]}" != default ] || [ "$id" = device ] || [ "$id" = buffer ] || continue
+    [ "${ORIGIN[$id]}" != default ] || [ "$id" = device ] || continue
     [ "$id" != device ] || v="${v/,/ }"
     old=""
-    if [ -r "$STATE/${FILE[$id]}" ]; then read -r old <"$STATE/${FILE[$id]}" || true; fi
+    if [ -r "$(settings_dir)/${FILE[$id]}" ]; then read -r old <"$(settings_dir)/${FILE[$id]}" || true; fi
     [ "$v" != "$old" ] || continue
-    mkdir -p "$STATE"
-    printf '%s\n' "$v" >"$STATE/${FILE[$id]}"
+    mkdir -p "$(settings_dir)"
+    printf "%s\n" "$v" >"$(settings_dir)/${FILE[$id]}"
     info "remembered your ${WHAT[$id]}: $(label "$id" "$v")"
   done
 }
 
-# The local path in a recipes or source value; fails for other values.
+# The local path in a source value; fails for other values.
 clone_path() {
   case "$1" in
-    local:*) echo "${1#local:}" ;;
     tree:*) echo "${1#tree:}" ;;
     branch:*)
       local v="${1#branch:}"
@@ -467,25 +568,329 @@ clone_path() {
 
 # --- the screen ---------------------------------------------------------------
 
-STATUS=""
+# --- profiles ---------------------------------------------------------------
 
-# choose HEADER SELECTED LABEL KEY [LABEL KEY]... -> PICKED (a KEY).
-# Fails on Esc. The cursor starts on the item labelled SELECTED.
-# gum splits --selected at commas, so labels show "‚" (U+201A) in their place.
-choose() {
-  local header="$1" selected="${2//,/‚}" items=()
-  shift 2
+# Each profile keeps its own picks in $PROFILES/<name>, like the profiles of a
+# browser. The clone paths typed in, the GC roots and the build log are shared.
+PROFILES="$STATE/profiles"
+PROFILE_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$'
+
+# The directory of the picks of the profile in use.
+settings_dir() { echo "$PROFILES/$PROFILE"; }
+
+# The profiles, the last used first (by the time of their .last-used file).
+list_profiles() {
+  local d used
+  for d in "$PROFILES"/*/; do
+    [ -d "$d" ] || continue
+    d="${d%/}"
+    used="$(stat -c %Y "$d/.last-used" 2>/dev/null)" || used=0
+    echo "$used ${d##*/}"
+  done | sort -k1,1nr -k2,2 | cut -d " " -f 2-
+}
+
+# Picks PROFILE: the --profile one, else the one launched last, else
+# "default". Moves the picks of versions without profiles to "default".
+init_profiles() {
+  local id moved=0
+  if [ ! -d "$PROFILES" ]; then
+    mkdir -p "$PROFILES/default"
+    for id in "${IDS[@]}"; do
+      [ -e "$STATE/${FILE[$id]}" ] || continue
+      mv "$STATE/${FILE[$id]}" "$PROFILES/default/"
+      moved=1
+    done
+    [ "$moved" = 0 ] || info "moved the remembered picks to the profile \"default\""
+  fi
+  if [ -n "$PROFILE_ARG" ]; then
+    [[ $PROFILE_ARG =~ $PROFILE_RE ]] ||
+      die "\"$PROFILE_ARG\" is not a profile name: letters, digits, \".\", \"_\" and \"-\", up to 40"
+    PROFILE="$PROFILE_ARG"
+  else
+    PROFILE=""
+    if [ -r "$STATE/last-profile" ]; then read -r PROFILE <"$STATE/last-profile" || true; fi
+    [[ $PROFILE =~ $PROFILE_RE ]] && [ -d "$PROFILES/$PROFILE" ] || PROFILE=default
+  fi
+  if [ ! -d "$PROFILES/$PROFILE" ]; then
+    mkdir -p "$PROFILES/$PROFILE"
+    info "new profile \"$PROFILE\": it starts with the defaults"
+  fi
+}
+
+# Loads the picks of PROFILE, and keeps them in SAVED to show changes.
+load_profile() {
+  local id
+  load
+  for id in "${IDS[@]}"; do SAVED[$id]="${VAL[$id]}" SAVED_ORIGIN[$id]="${ORIGIN[$id]}"; done
+}
+
+# Saves the changed picks to the profile, as Launch does, and stays on the screen.
+save_picks() {
+  local id
+  remember_profile
+  if ! unsaved_changes; then
+    STATUS="nothing to save"
+    return
+  fi
+  # Its lines would move the screen down: the status line says it instead.
+  remember 2>/dev/null
+  for id in "${IDS[@]}"; do SAVED[$id]="${VAL[$id]}" SAVED_ORIGIN[$id]="${ORIGIN[$id]}"; done
+  STATUS="saved to the profile \"$PROFILE\""
+}
+
+# Whether a pick differs from the remembered one.
+unsaved_changes() {
+  local id
+  for id in "${IDS[@]}"; do [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || return 0; done
+  return 1
+}
+
+# Deletes profile NAME: only the files of its picks, so a directory with other
+# files stays (and says so).
+delete_profile() {
+  local dir="$PROFILES/$1" id
+  for id in "${IDS[@]}"; do rm -f "$dir/${FILE[$id]}"; done
+  rm -f "$dir/.last-used"
+  rmdir "$dir" 2>/dev/null || {
+    PROFILE_MSG="$(tilde "$dir") has other files: delete it by hand"
+    return 1
+  }
+  PROFILE_MSG="deleted the profile \"$1\""
+}
+
+# Asks for the name of a new profile -> PICKED. Fails on Esc or a bad name.
+ask_profile_name() {
+  local header="$1"
+  PICKED="$(gum input --header="$header" --placeholder="letters, digits, . _ -")" || return 1
+  if ! [[ $PICKED =~ $PROFILE_RE ]]; then
+    PROFILE_MSG="\"$PICKED\" is not a profile name: letters, digits, \".\", \"_\" and \"-\", up to 40"
+    return 1
+  elif [ -e "$PROFILES/$PICKED" ]; then
+    PROFILE_MSG="there is a profile \"$PICKED\" already"
+    return 1
+  fi
+}
+
+# Marks the profile as the last used one (the profile picker lists it first),
+# and makes the next start without --profile open it, unless --profile picked
+# it: like Firefox -P, the flag is for this start only.
+remember_profile() {
+  touch "$PROFILES/$PROFILE/.last-used"
+  if [ -z "$PROFILE_ARG" ] || [ "$PROFILE_PICKED" = 1 ]; then
+    printf "%s\n" "$PROFILE" >"$STATE/last-profile"
+  fi
+}
+
+# Switches to profile NAME. Asks first if the picks have unsaved changes.
+switch_profile() {
+  if unsaved_changes &&
+    ! gum confirm "Drop the unsaved changes of the profile \"$PROFILE\"?" --default=false; then
+    return 1
+  fi
+  PROFILE="$1" PROFILE_PICKED=1
+  load_profile
+  remember_profile
+}
+
+# Reads one key press -> KEY: up, down, left, right, home, end, pgup, pgdn,
+# enter, esc, del, or the character; or "timeout" after TIMEOUT seconds, if given.
+read_key() {
+  local k a="" b="" status=0
+  if [ -n "${1:-}" ]; then IFS= read -rsn1 -t "$1" k || status=$?; else IFS= read -rsn1 k || status=$?; fi
+  if [ "$status" -gt 128 ]; then
+    KEY=timeout
+    return
+  elif [ "$status" != 0 ]; then
+    KEY=esc
+    return
+  fi
+  case "$k" in
+    "") KEY=enter ;;
+    $'\e')
+      IFS= read -rsn1 -t 0.05 a || true
+      [ -z "$a" ] || IFS= read -rsn1 -t 0.05 b || true
+      case "$a$b" in
+        "") KEY=esc ;;
+        "[A" | OA) KEY=up ;;
+        "[B" | OB) KEY=down ;;
+        "[C" | OC) KEY=right ;;
+        "[D" | OD) KEY=left ;;
+        "[H" | OH) KEY=home ;;
+        "[F" | OF) KEY=end ;;
+        "[3" | "[5" | "[6")
+          IFS= read -rsn1 -t 0.05 k || true
+          case "$b" in 3) KEY=del ;; 5) KEY=pgup ;; 6) KEY=pgdn ;; esac
+          ;;
+        *) KEY="" ;;
+      esac
+      ;;
+    *) KEY="$k" ;;
+  esac
+}
+
+MENU_LINES=0
+
+# Clears the menu on the terminal, for other output.
+menu_erase() {
+  [ "$MENU_LINES" = 0 ] || printf '\e[%sF\e[J' "$MENU_LINES" >&2
+  MENU_LINES=0
+  printf '\e[?7h\e[?25h' >&2
+}
+
+# gum prompts and spinners draw from the cursor down: clear the menu first.
+gum() {
+  [ "$MENU_LINES" = 0 ] || menu_erase
+  command gum "$@"
+}
+
+# A list on the terminal, like gum choose, which also tells left, right and
+# Del apart (gum has no such keys).
+# menu HINT HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (the key of the row)
+# and ACTION (enter, left, right or del; or refresh, when the function MENU_POLL,
+# called while no key is pressed, succeeds). The cursor starts on the row with
+# key AT; rows with the key "section" are headings. Fails on Esc.
+MENU_POLL=""
+menu() {
+  local hint="$1" header="$2" at="$3" labels=() keys=() hl=() i n cur=0 top=0 rows height
+  local out lines step
+  shift 3
   while [ "$#" -ge 2 ]; do
-    items+=("${1//,/‚}"$'\t'"$2")
+    labels+=("$1") keys+=("$2")
     shift 2
   done
-  PICKED="$(gum choose --label-delimiter=$'\t' --header="$header" --selected="$selected" \
-    --height="${#items[@]}" --cursor="› " -- "${items[@]}")"
+  n="${#keys[@]}"
+  for i in "${!keys[@]}"; do [ "${keys[i]}" != "$at" ] || cur="$i"; done
+  mapfile -t hl <<<"$header"
+  read -r rows _ < <(stty size 2>/dev/null || echo "24 80")
+  height=$((rows - ${#hl[@]} - 2))
+  [ "$height" -ge 3 ] || height=3
+  # Long lines are cut, not wrapped, so each row takes one line.
+  printf '\e[?25l\e[?7l' >&2
+  # A menu draws over the one before it, which stays until then.
+  lines="$MENU_LINES" step=1
+  while :; do
+    while [ "${keys[cur]}" = section ]; do cur=$(((cur + step + n) % n)); done
+    [ "$cur" -ge "$top" ] || top="$cur"
+    [ "$cur" -lt $((top + height)) ] || top=$((cur - height + 1))
+    # A heading above the first row shows when the list is at its top.
+    [ "$top" != 1 ] || [ "${keys[0]}" != section ] || top=0
+    # One frame, drawn over the old one in one go (synchronized output), so it does not flicker.
+    out=$'\e[?2026h'
+    [ "$lines" = 0 ] || out+=$'\e['"$lines"F
+    lines=0
+    for i in "${hl[@]}"; do
+      out+=$'\e[2K\e[38;5;99m'"$i"$'\e[0m\n'
+      lines=$((lines + 1))
+    done
+    for ((i = top; i < n && i < top + height; i++)); do
+      if [ "$i" = "$cur" ]; then
+        # Colors in the row end with a reset: the highlight goes on after each.
+        out+=$'\e[2K\e[38;5;212m› '"${labels[i]//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m\n'
+      else
+        out+=$'\e[2K  '"${labels[i]}"$'\n'
+      fi
+      lines=$((lines + 1))
+    done
+    out+=$'\e[2K\e[2m'"$hint"$'\e[0m\n\e[J\e[?2026l'
+    lines=$((lines + 1))
+    MENU_LINES="$lines"
+    printf "%s" "$out" >&2
+
+    if [ -n "$MENU_POLL" ]; then read_key 0.2; else read_key; fi
+    while [ "$KEY" = timeout ]; do
+      if "$MENU_POLL"; then
+        PICKED="${keys[cur]}" ACTION=refresh
+        return 0
+      fi
+      read_key 0.2
+    done
+    case "$KEY" in
+      up | k) cur=$(((cur - 1 + n) % n)) step=-1 ;;
+      down | j) cur=$(((cur + 1) % n)) step=1 ;;
+      home | pgup) cur=0 step=1 ;;
+      end | pgdn) cur=$((n - 1)) step=-1 ;;
+      enter | left | right | del | h | l | esc | q | s)
+        case "$KEY" in h) KEY=left ;; l) KEY=right ;; q) KEY=esc ;; s) KEY=save ;; esac
+        PICKED="${keys[cur]}" ACTION="$KEY"
+        [ "$KEY" != esc ] || return 1
+        return 0
+        ;;
+    esac
+  done
+}
+
+# The profile picker: Enter switches to a profile or makes a new one, Del
+# deletes one, Esc goes back.
+profile_menu() {
+  local names=() args=() at="" header name copy
+  PROFILE_MSG=""
+  while :; do
+    mapfile -t names < <(list_profiles)
+    args=()
+    for name in "${names[@]}"; do
+      if [ "$name" = "$PROFILE" ]; then args+=("$name  (in use)" "$name"); else args+=("$name" "$name"); fi
+    done
+    args+=("+ new profile, with the defaults" "<new>")
+    args+=("+ new profile, a copy of \"$PROFILE\" as shown" "<copy>")
+    header="Profiles: each keeps its own picks."
+    [ -z "$PROFILE_MSG" ] || header+=$'\n\e[33m'"$PROFILE_MSG"$'\e[0m'
+    PROFILE_MSG=""
+    menu "↑↓ move • enter switch • del delete • esc back" "$header" "$at" "${args[@]}" || return 0
+    name="$PICKED" at="$PICKED"
+    case "$ACTION:$name" in
+      del:"<"*) ;;
+      del:"$PROFILE") PROFILE_MSG="the profile in use stays: switch to another one to delete it" ;;
+      del:*)
+        if gum confirm "Delete the profile \"$name\" and its picks?" --default=false; then
+          delete_profile "$name" || true
+          at="$PROFILE"
+        fi
+        ;;
+      enter:"<new>" | enter:"<copy>")
+        copy="$name"
+        ask_profile_name "Name of the new profile" || continue
+        name="$PICKED"
+        mkdir -p "$PROFILES/$name"
+        if [ "$copy" = "<copy>" ]; then
+          # The picks as the screen shows them, unsaved changes too.
+          PROFILE="$name" PROFILE_PICKED=1
+          remember 2>/dev/null
+          load_profile
+          remember_profile
+        else
+          switch_profile "$name" || continue
+        fi
+        STATUS="new profile \"$name\""
+        return 0
+        ;;
+      enter:"$PROFILE") return 0 ;;
+      enter:*)
+        switch_profile "$name" || continue
+        STATUS="switched to the profile \"$name\""
+        return 0
+        ;;
+    esac
+  done
+}
+
+STATUS=""
+
+# choose HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (a KEY).
+# Fails on Esc. The cursor starts on the item with the key AT.
+choose() {
+  local header="$1" at="$2"
+  shift 2
+  while menu "↑↓ move • enter pick • esc back" "$header" "$at" "$@"; do
+    [ "$ACTION" != enter ] || return 0
+    at="$PICKED"
+  done
+  return 1
 }
 
 # Lines "<label>  <description>", labels padded to one width: lines_for ID KEY... -> LINES_OUT.
 lines_for() {
-  local id="$1" k width=0
+  local id="$1" k width=0 est mark ESTIMATE_PART
+  ESTIMATE_PART="$(part_of "$1")"
   shift
   for k in "$@"; do
     [[ $k == "<"* ]] && continue
@@ -495,9 +900,21 @@ lines_for() {
   LINES_OUT=()
   for k in "$@"; do
     if [[ $k == "<"* ]]; then
-      LINES_OUT+=("$(describe "$id" "$k")")
+      LINES_OUT+=("  $(describe "$id" "$k")")
     else
-      LINES_OUT+=("$(printf '%-*s  %s' "$width" "$(label "$id" "$k")" "$(describe "$id" "$k")")")
+      # Radio buttons: the current value is the filled one.
+      if [ "$k" = "${VAL[$id]}" ]; then mark="◉ "; else mark="○ "; fi
+      LINES_OUT+=("$(printf "%s%-*s  %s" "$mark" "$width" "$(label "$id" "$k")" "$(describe "$id" "$k")")")
+      [[ $ESTIMATED_IDS == *" $id "* ]] || continue
+      # osu from PATH builds nothing.
+      [ "$id:$k" != osu:path ] || continue
+      est=""
+      if estimate_running "$id" "$k"; then
+        est="checking…"
+      elif est="$(estimate_of "$id" "$k")"; then
+        est="$(pretty_estimate "$est")"
+      fi
+      [ -z "$est" ] || LINES_OUT[-1]+="  [$est]"
     fi
   done
 }
@@ -533,19 +950,32 @@ ask_branch() {
 
 # Lets the user pick a value for ID; Esc keeps the old one.
 edit() {
-  local id="$1" keys=() args=() i current="" typed what path kind
+  local id="$1" keys=() args=() i typed what path kind at
   if lock "$id" >/dev/null; then
     STATUS="${TITLE[$id]}: $(lock "$id")"
     return
   fi
+  update_card_rates
   mapfile -t keys < <(choices "$id")
-  lines_for "$id" "${keys[@]}"
-  for i in "${!keys[@]}"; do
-    args+=("${LINES_OUT[i]}" "${keys[i]}")
-    [ "${keys[i]}" != "${VAL[$id]}" ] || current="${LINES_OUT[i]}"
+  [[ $ESTIMATED_IDS != *" $id "* ]] || estimate_choices "$id" "${keys[@]}"
+  # The list is drawn again as the checks of its choices finish.
+  at="${VAL[$id]}"
+  while :; do
+    lines_for "$id" "${keys[@]}"
+    args=()
+    for i in "${!keys[@]}"; do
+      args+=("${LINES_OUT[i]}" "${keys[i]}")
+    done
+    [ -z "${RANGE[$id]:-}" ] || args+=("  type a value (${RANGE[$id]})" "<typed>")
+    MENU_POLL=estimate_poll
+    menu "↑↓ move • enter pick • esc back" "${TITLE[$id]}"$'\n\n'"${HELP[$id]}"$'\n' "$at" "${args[@]}" || {
+      MENU_POLL=""
+      return 0
+    }
+    MENU_POLL=""
+    at="$PICKED"
+    [ "$ACTION" != enter ] || break
   done
-  [ -z "${RANGE[$id]:-}" ] || args+=("type a value (${RANGE[$id]})" "<typed>")
-  choose "${TITLE[$id]}"$'\n\n'"${HELP[$id]}"$'\n' "$current" "${args[@]}" || return 0
   case "$id:$PICKED" in
     *:"<typed>")
       typed="$(gum input --header="${TITLE[$id]} (${RANGE[$id]})" --value="${VAL[$id]/#unset/}")" || return 0
@@ -555,9 +985,15 @@ edit() {
       fi
       PICKED="$typed"
       ;;
-    recipes:"<local>")
-      ask_clone "osu-perf-launcher" recipes-clone || return 0
-      PICKED="local:$PICKED"
+    *_src:"<ref>")
+      typed="${VAL[$id]#ref:}"
+      [[ ${VAL[$id]} == ref:* ]] || typed="$(original_ref "$(src_input "$id")")" || typed=""
+      typed="$(gum input --header="${TITLE[$id]}: a flake ref, e.g. github:owner/repo/branch or git+file:///path" --value="$typed")" || return 0
+      if ! check "$id" "ref:$typed"; then
+        STATUS="\"$typed\" is not a flake ref"
+        return
+      fi
+      PICKED="ref:$typed"
       ;;
     *_src:"<"*)
       kind="$PICKED"
@@ -575,53 +1011,190 @@ edit() {
       fi
       ;;
   esac
-  VAL[$id]="$PICKED" ORIGIN[$id]=remembered
-  [ "$id" != period ] || default_buffer
+  set_pick "$id" "$PICKED"
+}
+
+# set_pick ID V: sets a pick. A new sample rate scales a picked period size, so
+# that its length in ms stays about the same. A power of two, as the menu lists,
+# stays one: the nearest to the scaled size, so 256 frames stay 256 from 44.1 to
+# 48 kHz and become 512 at 96 kHz. Typed sizes scale exactly.
+set_pick() {
+  local id="$1" v="$2" old="${VAL[$1]}" period p
+  VAL[$id]="$v" ORIGIN[$id]=remembered
+  [ "$id" = rate ] && [ "$v" != "$old" ] && is_number "${VAL[period]}" && ! lock period >/dev/null || return 0
+  [ "$v" != unset ] || v=$DEFAULT_RATE
+  [ "$old" != unset ] || old=$DEFAULT_RATE
+  period=$(((VAL[period] * v + old / 2) / old))
+  if ((VAL[period] & (VAL[period] - 1))); then :; else
+    for ((p = 1; p * 2 <= period; p *= 2)); do :; done
+    # Nearest on a log scale: 2p is nearer if period > p * sqrt(2).
+    ((period * period <= 2 * p * p)) && period=$p || period=$((2 * p))
+  fi
+  [ "$period" -ge 8 ] || period=8
+  [ "$period" -le 8192 ] || period=8192
+  [ "$period" = "${VAL[period]}" ] && return 0
+  STATUS="${TITLE[period]}: ${VAL[period]} → $period frames, $(ms "$period" "$v") at $v Hz"
+  VAL[period]="$period" ORIGIN[period]=remembered
+}
+
+# Sets ID to the next (STEP 1) or the previous (STEP -1) of its choices which
+# need no typing or prompt. Numbers with osu's own value list it last, after
+# the better values from best to worst, so for them the next is one step better:
+# right goes from osu's value toward the best one.
+cycle() {
+  local id="$1" step="$2" keys=() k list=() i cur=-1
+  if lock "$id" >/dev/null; then
+    STATUS="${TITLE[$id]}: $(lock "$id")"
+    return
+  fi
+  mapfile -t keys < <(choices "$id")
+  for k in "${keys[@]}"; do [[ $k == "<"* ]] || list+=("$k"); done
+  [ "${#list[@]}" -gt 0 ] || return 0
+  [ "${list[-1]}" != unset ] || step=$((-step))
+  for i in "${!list[@]}"; do [ "${list[i]}" != "${VAL[$id]}" ] || cur="$i"; done
+  if [ "$cur" -lt 0 ]; then
+    i=0
+  else
+    i=$(((cur + step + ${#list[@]}) % ${#list[@]}))
+  fi
+  set_pick "$id" "${list[i]}"
 }
 
 # Shows all settings until the user picks Launch; fails on Esc.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local id other section=() args=() width=0 line selected="▶ Launch osu" header problem
+  local id other section=() args=() width=0 line header problem at=launch value padded pad changed hint
+  local -A COLUMN=()
+  local errors
+  # Output between two frames would move the screen down: errors of building
+  # the rows and of left and right show on the status line instead.
+  errors="$(mktemp)"
   while :; do
+    check_build
+    update_card_rates
+    changed=0
     args=()
+    # The profile row, above the sections.
+    line="$(printf "%-19s %s  %s" Profile "$PROFILE" "Enter switches profiles, makes or deletes them")"
+    args+=("$line" profile)
     for id in "${IDS[@]}"; do
       # Each section gets its own width, so long clone paths do not push the runtime values aside.
       case "$id" in
-        recipes) args+=("── Build ──" section) section=("${BUILD_IDS[@]}") ;;
+        osu) args+=("── Build ──" section) section=("${BUILD_IDS[@]}") ;;
         device) args+=("── Runtime ──" section) section=("${RUNTIME_IDS[@]}") ;;
       esac
-      if [ "$id" = recipes ] || [ "$id" = device ]; then
-        width=0
+      # The values column fits every choice of its section, so it does not move when a value
+      # changes; it only grows for a longer value typed or picked.
+      if [ "$id" = osu ] || [ "$id" = device ]; then
+        if [ -z "${COLUMN[$id]:-}" ]; then
+          width=0
+          for other in "${section[@]}"; do
+            while IFS= read -r line; do
+              [[ $line != "<"* ]] || continue
+              line="$(label "$other" "$line")"
+              [ "${#line}" -le "$width" ] || width="${#line}"
+            done < <(choices "$other")
+          done
+          COLUMN[$id]="$width"
+        fi
+        width="${COLUMN[$id]}"
         for other in "${section[@]}"; do
           line="$(label "$other" "${VAL[$other]}")"
           [ "${#line}" -le "$width" ] || width="${#line}"
         done
+        # Flake refs and clone paths are long: past this, a value pushes only its own row.
+        [ "$width" -le 22 ] || width=22
+        COLUMN[$id]="$width"
       fi
-      visible "$id" || continue
-      line="$(printf '%-19s %-*s  %s' "${TITLE[$id]}" "$width" "$(label "$id" "${VAL[$id]}")" \
-        "$(describe "$id" "${VAL[$id]}")")"
+      # A greyed-out row has no value to show: its setting is not used.
+      if visible "$id"; then value="$(label "$id" "${VAL[$id]}")"; else value="—"; fi
+      # Pads by characters: printf pads by bytes, and "—" is three.
+      pad=$((width - ${#value}))
+      [ "$pad" -ge 0 ] || pad=0
+      padded="$value$(printf "%*s" "$pad" "")"
+      # A value changed since the last save gets a yellow dot after it.
+      if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
+        padded+=" "$'\e[33m●\e[0m' changed=1
+      else
+        padded+="  "
+      fi
+      # Rows which the other picks make unused stay, greyed out, so rows do not come and go.
+      if ! visible "$id"; then
+        line="$(printf "%-19s %s  %s" "${TITLE[$id]}" "$padded" "$(unused_because "$id")")"
+        args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
+        continue
+      fi
+      line="$(printf "%-19s %s  %s" "${TITLE[$id]}" "$padded" "$(describe "$id" "${VAL[$id]}")")"
       if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
+      # alsaforce forces these on whichever device osu opens. Through PipeWire they only size
+      # osu's connection to it, and PipeWire's quantum and buffer add their latency on top.
+      if [ "${VAL[device]}" = skip ] && [[ " rate period periods " == *" $id "* ]] && is_number "${VAL[$id]}"; then
+        line+="  $(warn "pick a card as the ALSA device: with osu's Default output, PipeWire adds its own latency")"
+      fi
       args+=("$line" "$id")
-      [ "$id" != "${PICKED:-}" ] || selected="$line"
-    done
-    args+=("▶ Launch osu" launch)
-    header="osu-perf: Enter changes a setting or builds and launches osu, Esc quits."
-    [ -z "$STATUS" ] || header+=$'\n'"$STATUS"
+    done 2>>"$errors"
+    # Launch saves the changes too.
+    line="$LAUNCH_LABEL"
+    if [ "$changed" = 1 ]; then
+      line="${line/#▶ Build and launch/▶ Save, build and launch}"
+      line="${line/#▶ Launch/▶ Save and launch}"
+    fi
+    args+=("$line" launch)
+    if [ -s "$errors" ]; then
+      STATUS="$(warn "$(head -n 1 "$errors")")"
+      : >"$errors"
+    fi
+    # The header keeps its height, so the rows do not move: the legend and the
+    # status line are blank when there is nothing to show.
+    header="osu-perf: Enter changes a setting, or builds and launches osu. Esc quits."
+    if [ "$changed" = 1 ]; then
+      header+=$'\n\e[33m●\e[0m\e[38;5;99m changed since the last save: s or Launch saves it, Esc drops it.'
+    else
+      header+=$'\n'
+    fi
+    header+=$'\n'"${STATUS//$'\n'/; }"
     STATUS=""
-    choose "$header"$'\n' "$selected" "${args[@]}" || return 1
-    case "$PICKED" in
-      launch)
+    MENU_POLL=estimate_poll
+    hint="↑↓ move • ←→ change • enter pick • esc quit"
+    [ "$changed" = 0 ] || hint="↑↓ move • ←→ change • enter pick • s save • esc drop changes"
+    menu "$hint" "$header" "$at" "${args[@]}" || {
+      MENU_POLL=""
+      # With changes, the first Esc drops them, and only the second quits.
+      if unsaved_changes; then
+        for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
+        STATUS="dropped the changes; Esc again quits"
+        continue
+      fi
+      menu_erase
+      rm -f "$errors"
+      return 1
+    }
+    MENU_POLL=""
+    at="$PICKED"
+    case "$ACTION:$PICKED" in
+      enter:launch)
         problem="$(problems)"
-        [ -n "$problem" ] || return 0
+        if [ -z "$problem" ]; then
+          menu_erase
+          rm -f "$errors"
+          return 0
+        fi
         STATUS="$problem"
-        selected="▶ Launch osu"
         ;;
-      section) ;;
+      enter:profile) profile_menu ;;
+      save:*) save_picks ;;
+      refresh:* | left:launch | right:launch | left:profile | right:profile | del:*) ;;
       *)
-        id="$PICKED"
-        edit "$id"
-        PICKED="$id"
+        # Greyed-out rows keep their value until they apply again; their text says why.
+        if ! visible "$PICKED"; then
+          :
+        elif [ "$ACTION" = enter ]; then
+          edit "$PICKED"
+        elif [ "$ACTION" = left ]; then
+          cycle "$PICKED" -1 2>"$errors"
+        else
+          cycle "$PICKED" 1 2>"$errors"
+        fi
         ;;
     esac
   done
@@ -629,23 +1202,43 @@ main_menu() {
 
 # --- the build --------------------------------------------------------------
 
-# The flake ref of the picked recipes.
-recipes_ref() {
-  case "${VAL[recipes]}" in
-    self) echo "$SELF_FLAKE" ;;
-    github) echo "$UPSTREAM_FLAKE" ;;
-    # git+file takes uncommitted changes of tracked files too.
-    local:*) echo "git+file://${VAL[recipes]#local:}" ;;
+# The osu! in PATH, if there is one.
+path_osu() { command -v "osu!"; }
+
+# What the osu! in PATH is, from the name of its nix store path: official
+# (nixpkgs' osu-lazer-bin), patched (this launcher's build), unofficial (nixpkgs'
+# osu-lazer, built from source), unknown, or missing.
+path_kind() {
+  local bin real
+  bin="$(path_osu)" || {
+    echo missing
+    return
+  }
+  real="$(readlink -f "$bin")"
+  case "$real" in
+    /nix/store/*-osu-lazer-bin-*) echo official ;;
+    /nix/store/*-osu-lazer-*-source/*) echo patched ;;
+    /nix/store/*-osu-lazer-*) echo unofficial ;;
+    *) echo unknown ;;
   esac
 }
 
-# The latest version of a flake input: its unlocked ref in flake.lock, e.g.
-# github:rszyma/osu/llm-perf-patches.
-latest_ref() {
-  nix flake metadata --json "$RECIPES" |
-    jq -r --arg n "$1" '.locks.nodes[.locks.nodes[.locks.root].inputs[$n]].original
-      | if .type == "github" then "github:\(.owner)/\(.repo)\(if .ref then "/" + .ref else "" end)"
-        elif .url then .url else empty end'
+# Whether the picked osu reads the settings of the patched osu-framework.
+reads_framework_settings() {
+  [ "${VAL[osu]}" = source ] || { [ "${VAL[osu]}" = path ] && [ "$(path_kind)" = patched ]; }
+}
+
+# The unlocked ref of a flake input of the launcher's flake, e.g.
+# github:rszyma/osu/llm-perf-patches: where its latest version comes from.
+# Fails if it is unknown. Reads its flake.lock, without nix.
+# shellcheck disable=SC2016 # jq expands them
+ORIGINAL_FILTER='.locks.nodes[.locks.nodes[.locks.root].inputs[$n]].original
+  | if .type == "github" then "github:\(.owner)/\(.repo)\(if .ref then "/" + .ref else "" end)"
+    elif .url then .url else empty end'
+original_ref() {
+  local ref
+  ref="$(jq -r --arg n "$1" "{ locks: . } | $ORIGINAL_FILTER" "${SELF_FLAKE#path:}/flake.lock" 2>/dev/null)" || ref=""
+  [ -n "$ref" ] && echo "$ref"
 }
 
 # Adds the --override-input of source ID for flake input INPUT to OVERRIDES.
@@ -654,8 +1247,8 @@ override_source() {
   case "$v" in
     locked) return 0 ;;
     github)
-      ref="$(latest_ref "$input")"
-      [ -n "$ref" ] || die "cannot find where $input comes from in the recipes' flake.lock"
+      ref="$(original_ref "$input")" ||
+        die "cannot find where $input comes from in the launcher's flake.lock"
       # Fetch the branch's newest commit, not one cached in the last hour.
       OVERRIDES+=(--override-input "$input" "$ref" --option tarball-ttl 0)
       ;;
@@ -664,31 +1257,271 @@ override_source() {
       OVERRIDES+=(--override-input "$input" "git+file://${v%@*}?ref=${v##*@}")
       ;;
     tree:*) OVERRIDES+=(--override-input "$input" "git+file://${v#tree:}") ;;
+    ref:*) OVERRIDES+=(--override-input "$input" "${v#ref:}") ;;
   esac
 }
 
-# Builds the picked osu (and Mesa) -> OSU_BIN, EGL_VENDOR_FILE.
-# The state directory keeps GC roots of the build, so a garbage collection
-# keeps the osu which was played last.
-build() {
-  local installables=() out paths=() builder status
-  command -v nix >/dev/null || die "nix not found: osu-perf builds osu with the system's nix"
-  RECIPES="$(recipes_ref)"
-  OVERRIDES=()
-  [ "${VAL[nixpkgs]}" != system ] || OVERRIDES+=(--override-input nixpkgs nixpkgs)
-  if [ "${VAL[osu]}" = source ]; then
-    installables+=("$RECIPES#osu-source^out")
-    override_source osu_src osu-with-patches
-    override_source fw_src osu-framework-with-patches
-  else
-    installables+=("$RECIPES#osu-release^out")
-    # The release comes from GitHub only: a local clone of osu is for the patched build.
-    [ "${VAL[osu_src]}" != github ] || override_source osu_src lazer-tracking
+# What to build for the picks -> RECIPES, INSTALLABLES and OVERRIDES.
+build_args() {
+  local ref
+  RECIPES="$SELF_FLAKE"
+  INSTALLABLES=() OVERRIDES=()
+  case "${VAL[osu]}" in
+    source)
+      INSTALLABLES+=("$RECIPES#osu-source^out")
+      override_source osu_src osu-with-patches
+      override_source fw_src osu-framework-with-patches
+      ;;
+    release)
+      INSTALLABLES+=("$RECIPES#osu-release^out")
+      # Always the newest release, not the one in flake.lock.
+      ref="$(original_ref lazer-tracking)" || die "cannot find where lazer-tracking comes from in the launcher's flake.lock"
+      OVERRIDES+=(--override-input lazer-tracking "$ref" --option tarball-ttl 0)
+      ;;
+  esac
+  [ "${VAL[mesa]}" = off ] || INSTALLABLES+=("$RECIPES#mesa-fix-${VAL[mesa]}^out")
+  # The unpinned Mesa fix matches the system: its nixpkgs is the system's, while osu keeps the locked one.
+  [ "${VAL[mesa]}" != system ] || OVERRIDES+=(--override-input nixpkgs-mesa-system nixpkgs)
+  [ "${#INSTALLABLES[@]}" = 0 ] || command -v nix >/dev/null ||
+    die "nix not found: osu-perf builds osu with the system's nix"
+}
+
+# What a build needs, from a dry run of nix: "built already", "nothing to
+# build", "download X; build osu (1-2 min), 3 small", or "not checked: why".
+# Nix knows download sizes, but not the sizes of what it builds: those get rough
+# build times instead. Kept per combination of build picks for the session.
+declare -A ESTIMATE=()
+# The build rows whose pickers show the estimate of each choice.
+ESTIMATED_IDS=" osu mesa "
+
+# The key of the build picks in ESTIMATE, with ID set to VALUE if given.
+build_key() {
+  local id key="$ESTIMATE_PART:"
+  for id in "${BUILD_IDS[@]}"; do
+    if [ "$id" = "${1:-}" ]; then key+="$2|"; else key+="${VAL[$id]}|"; fi
+  done
+  echo "$key"
+}
+
+# The text for ESTIMATE from the log of a dry run which succeeded.
+# shellcheck disable=SC2329 # called from estimate_poll
+parse_estimate() {
+  local log="$1" line names=() others=0 fetch="" name todo=() building=0 text
+  while IFS= read -r line; do
+    case "$line" in
+      "this derivation will be built:" | "these "*" derivations will be built:") building=1 ;;
+      "  /nix/store/"*.drv)
+        [ "$building" = 1 ] || continue
+        # /nix/store/<hash>-<name>.drv
+        name="${line##*/}" name="${name#*-}" name="${name%.drv}"
+        case "$name" in
+          mesa-*) names+=("Mesa (5-20 min)") ;;
+          osu-lazer-*-source) names+=("osu (1-2 min)") ;;
+          *) others=$((others + 1)) ;;
+        esac
+        ;;
+      "this path will be fetched ("* | "these "*" paths will be fetched ("*)
+        building=0
+        fetch="${line#*(}" fetch="${fetch%% download*}"
+        ;;
+      "  "*) ;;
+      *) building=0 ;;
+    esac
+  done <"$log"
+
+
+  [ -z "$fetch" ] || todo+=("download $fetch")
+  if [ "${#names[@]}" -gt 0 ] || [ "$others" -gt 0 ]; then
+    [ "$others" = 0 ] || names+=("$others small")
+    line="build ${names[0]}"
+    for name in "${names[@]:1}"; do line+=", $name"; done
+    todo+=("$line")
   fi
-  [ "${VAL[mesa]}" = off ] || installables+=("$RECIPES#mesa-fix-${VAL[mesa]}^out")
+  text="built already"
+  if [ "${#todo[@]}" != 0 ]; then
+    text="${todo[0]}"
+    [ "${#todo[@]}" = 1 ] || text+="; ${todo[1]}"
+  fi
+  echo "$text"
+}
+
+# The text for ESTIMATE from the log of a dry run which failed.
+# shellcheck disable=SC2329 # called from estimate_poll
+estimate_error() {
+  local line
+  line="$(grep -m 1 '^error:' "$1" || tail -n 1 "$1")"
+  echo "not checked: ${line#error: }"
+}
+
+# Which part of the build an estimate covers: all of it (Launch), or only osu or
+# the Mesa fix (their pickers, so a choice shows only what it builds itself).
+ESTIMATE_PART=all
+
+# Keeps the INSTALLABLES of ESTIMATE_PART.
+estimate_part() {
+  local i keep=()
+  for i in "${INSTALLABLES[@]}"; do
+    case "$ESTIMATE_PART:$i" in
+      all:* | osu:*#osu-* | mesa:*#mesa-fix-*) keep+=("$i") ;;
+    esac
+  done
+  INSTALLABLES=("${keep[@]}")
+}
+
+# The part of the build which the picker of ID shows.
+part_of() {
+  case "$1" in
+    osu) echo osu ;;
+    mesa) echo mesa ;;
+    *) echo all ;;
+  esac
+}
+
+# The checks run in the background, so the screen and the pickers stay
+# usable: one dry run per combination of build picks, by its key.
+declare -A EST_PID=() EST_LOG=()
+SCREEN_KEY=""
+
+# Starts the check of the build picks, with ID set to VALUE if given, unless
+# it is known or running.
+estimate_start() {
+  local id="${1:-}" saved="" key
+  if [ -n "$id" ]; then saved="${VAL[$id]}" VAL[$id]="$2"; fi
+  key="$(build_key)"
+  if [ -z "${ESTIMATE[$key]+x}" ] && [ -z "${EST_PID[$key]:-}" ]; then
+    build_args
+    estimate_part
+    if [ "${#INSTALLABLES[@]}" = 0 ]; then
+      ESTIMATE[$key]="nothing to build"
+    else
+      EST_LOG[$key]="$(mktemp)"
+      nix build --dry-run "${INSTALLABLES[@]}" "${OVERRIDES[@]}" </dev/null >/dev/null 2>"${EST_LOG[$key]}" &
+      EST_PID[$key]=$!
+    fi
+  fi
+  [ -z "$id" ] || VAL[$id]="$saved"
+}
+
+# Stops the check with key KEY, or all of them.
+estimate_stop() {
+  local key keys=("$@")
+  [ "$#" -gt 0 ] || keys=("${!EST_PID[@]}")
+  for key in "${keys[@]}"; do
+    [ -n "${EST_PID[$key]:-}" ] || continue
+    kill "${EST_PID[$key]}" 2>/dev/null || true
+    wait "${EST_PID[$key]}" 2>/dev/null || true
+    rm -f "${EST_LOG[$key]}"
+    unset "EST_PID[$key]" "EST_LOG[$key]"
+  done
+}
+
+# Keeps the results of the checks which are done: fails if none is.
+# shellcheck disable=SC2329 # called through MENU_POLL
+estimate_poll() {
+  local key status done=1
+  for key in "${!EST_PID[@]}"; do
+    ! kill -0 "${EST_PID[$key]}" 2>/dev/null || continue
+    status=0
+    wait "${EST_PID[$key]}" || status=$?
+    if [ "$status" = 0 ]; then
+      ESTIMATE[$key]="$(parse_estimate "${EST_LOG[$key]}")"
+    else
+      ESTIMATE[$key]="$(estimate_error "${EST_LOG[$key]}")"
+    fi
+    rm -f "${EST_LOG[$key]}"
+    unset "EST_PID[$key]" "EST_LOG[$key]"
+    done=0
+  done
+  return "$done"
+}
+
+# The estimate of the current build picks with ID set to VALUE (or as they are),
+# if there is one.
+estimate_of() {
+  local key
+  key="$(build_key "$@")"
+  [ -n "${ESTIMATE[$key]+x}" ] && echo "${ESTIMATE[$key]}"
+}
+
+# Whether the check of the build picks with ID set to VALUE runs.
+estimate_running() {
+  local key
+  key="$(build_key "$@")"
+  [ -n "${EST_PID[$key]:-}" ]
+}
+
+# Starts the checks of every choice of ID, for its picker.
+estimate_choices() {
+  local id="$1" k ESTIMATE_PART
+  ESTIMATE_PART="$(part_of "$1")"
+  shift
+  for k in "$@"; do
+    [[ $k == "<"* ]] || estimate_start "$id" "$k"
+  done
+}
+
+# ESTIMATE text with signs: a green check for what is built (or cached), a
+# yellow arrow for a download.
+pretty_estimate() {
+  local g=$'\e[32m' y=$'\e[33m' r=$'\e[0m'
+  case "$1" in
+    "built already") echo "${g}✔${r} built already" ;;
+    "nothing to build") echo "${g}✔${r} nothing to build" ;;
+    download*) echo "${y}↓${r} $1" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# Sets LAUNCH_LABEL to what Launch has to do first, and starts the check if
+# it is not known yet.
+LAUNCH_LABEL="▶ Build and launch osu"
+check_build() {
+  local text key
+  # A change of the build picks stops the check of the picks before.
+  key="$(build_key)"
+  [ -z "$SCREEN_KEY" ] || [ "$SCREEN_KEY" = "$key" ] || estimate_stop "$SCREEN_KEY"
+  SCREEN_KEY="$key"
+  estimate_start
+  if ! text="$(estimate_of)"; then
+    LAUNCH_LABEL="▶ Build and launch osu (checking what it needs…)"
+    return 0
+  fi
+  case "$text" in
+    "nothing to build" | "built already") LAUNCH_LABEL="▶ Launch osu ($(pretty_estimate "$text"))" ;;
+    "not checked"*) LAUNCH_LABEL="▶ Build and launch osu ($text)" ;;
+    *) LAUNCH_LABEL="▶ Build and launch osu: $(pretty_estimate "$text")" ;;
+  esac
+}
+
+# Makes PATHS, the outputs of INSTALLABLES in their order, GC roots in
+# $STATE/gc-roots, named after the installable.
+keep_builds() {
+  local i name paths=("$@")
+  mkdir -p "$STATE/gc-roots"
+  # The roots of the launcher before there was one per kind.
+  rm -f "$STATE/gc-root" "$STATE/gc-root-1"
+  for i in "${!INSTALLABLES[@]}"; do
+    name="${INSTALLABLES[i]##*#}" name="${name%^*}"
+    nix build --out-link "$STATE/gc-roots/$name" "${paths[i]}" 2>/dev/null ||
+      info "warning: cannot keep $name from garbage collection"
+  done
+}
+
+# Builds the picked osu (and Mesa) -> OSU_BIN, EGL_VENDOR_FILE.
+# The state directory keeps a GC root of the newest build of each kind (osu-source,
+# osu-release, mesa-fix-pinned, mesa-fix-system), so a garbage collection keeps
+# them all, and switching between them does not rebuild.
+build() {
+  local out paths=() builder status
+  build_args
+  OSU_BIN="" EGL_VENDOR_FILE=""
+  if [ "${VAL[osu]}" = path ]; then
+    OSU_BIN="$(path_osu)" || die "no osu! in \$PATH"
+  fi
+  [ "${#INSTALLABLES[@]}" != 0 ] || return 0
 
   mkdir -p "$STATE"
-  local cmd=(nix build --print-out-paths --out-link "$STATE/gc-root" "${installables[@]}" "${OVERRIDES[@]}")
+  local cmd=(nix build --print-out-paths --no-link "${INSTALLABLES[@]}" "${OVERRIDES[@]}")
   info "building: ${cmd[*]}"
   if have_terminal; then
     out="$("${cmd[@]}")" || die "the build failed"
@@ -710,18 +1543,87 @@ build() {
     out="$(cat "$STATE/build.out")"
   fi
   mapfile -t paths <<<"$out"
-  OSU_BIN="${paths[0]}/bin/osu!"
-  [ -x "$OSU_BIN" ] || die "the build has no bin/osu!: ${paths[0]}"
-  EGL_VENDOR_FILE=""
-  if [ "${VAL[mesa]}" = off ]; then
-    rm -f "$STATE/gc-root-1"
-  else
-    EGL_VENDOR_FILE="${paths[1]}/share/glvnd/egl_vendor.d/50_mesa.json"
+  keep_builds "${paths[@]}"
+  # One path per installable, in their order: osu (unless from PATH), then Mesa.
+  if [ -z "$OSU_BIN" ]; then
+    OSU_BIN="${paths[0]}/bin/osu!"
+    [ -x "$OSU_BIN" ] || die "the build has no bin/osu!: ${paths[0]}"
+    paths=("${paths[@]:1}")
+  fi
+  if [ "${VAL[mesa]}" != off ]; then
+    EGL_VENDOR_FILE="${paths[0]}/share/glvnd/egl_vendor.d/50_mesa.json"
     [ -r "$EGL_VENDOR_FILE" ] || die "the patched Mesa has no $EGL_VENDOR_FILE"
   fi
 }
 
 # --- the device -------------------------------------------------------------
+
+# The sample rates the picked device plays, for the checks of the rate:
+# CARD_RATES is "list R1 R2 …" or "range MIN MAX", or empty if unknown.
+# USB cards list theirs in /proc (also while PipeWire uses the card); others
+# tell them when opened, which fails while the card is busy.
+CARD_RATES="" CARD_RATES_OF=""
+update_card_rates() {
+  local key="${VAL[device]}" k idx name dev file line rates="" in_playback=0 re
+  [ "$key" != "$CARD_RATES_OF" ] || return 0
+  CARD_RATES_OF="$key" CARD_RATES=""
+  [ "$key" != skip ] || return 0
+  idx=""
+  while IFS=$'\t' read -r k idx name; do [ "$k" != "$key" ] || break; idx=""; done < <(list_devices)
+  [ -n "$idx" ] || return 0
+  dev="${key##*,}"
+  file="/proc/asound/card$idx/stream$dev"
+  if [ -r "$file" ]; then
+    re='^ +Rates: ([0-9]+) - ([0-9]+) \(continuous\)$'
+    while IFS= read -r line; do
+      case "$line" in
+        Playback:) in_playback=1 ;;
+        Capture:) in_playback=0 ;;
+        *Rates:*)
+          [ "$in_playback" = 1 ] || continue
+          if [[ $line =~ $re ]]; then
+            CARD_RATES="range ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+            return 0
+          fi
+          line="${line#*Rates: }"
+          rates+=" ${line//,/}"
+          ;;
+      esac
+    done <"$file"
+    [ -z "$rates" ] || CARD_RATES="list$rates"
+    return 0
+  fi
+  # RATE: 48000, or RATE: [8000 192000]
+  line="$(aplay -D "hw:$idx,$dev" --dump-hw-params -d 1 /dev/zero 2>&1 >/dev/null | grep -m 1 '^RATE:')" || return 0
+  line="${line#RATE: }" line="${line//[\[\]()]/}"
+  read -r -a rates <<<"$line"
+  if [ "${#rates[@]}" = 1 ]; then CARD_RATES="list ${rates[0]}"; else CARD_RATES="range ${rates[0]} ${rates[1]}"; fi
+}
+
+# Whether the picked device plays sample rate RATE: fails if it does not,
+# and with status 2 if that is unknown.
+card_plays() {
+  local r
+  read -r -a r <<<"$CARD_RATES"
+  case "${r[0]:-}" in
+    list) [[ " ${r[*]:1} " == *" $1 "* ]] ;;
+    range) [ "$1" -ge "${r[1]}" ] && [ "$1" -le "${r[2]}" ] ;;
+    *) return 2 ;;
+  esac
+}
+
+# The rates of the picked device as text, e.g. "44100, 48000" or "8000-192000".
+card_rates_text() {
+  local r
+  read -r -a r <<<"$CARD_RATES"
+  case "${r[0]:-}" in
+    list)
+      local text="${r[*]:1}"
+      echo "${text// /, } Hz"
+      ;;
+    range) echo "${r[1]}-${r[2]} Hz" ;;
+  esac
+}
 
 # KEY -> CARD_INDEX and BASS_NAME. Warns when an earlier device has the same
 # BASS name: osu picks the first device with that name.
@@ -831,8 +1733,17 @@ give_card_back() {
 
 # shellcheck disable=SC2329 # called from the EXIT trap
 cleanup() {
+  local status=$?
+  estimate_stop
+  # The cursor and line wrapping, which the menu turns off.
+  ! have_terminal || printf '\e[?7h\e[?25h' >&2
   [ -z "$TMP" ] || rm -f "$TMP"
   give_card_back
+  # With --hold, a failure stays readable until Enter.
+  if [ -n "$HOLD" ] && [ -z "$NO_HOLD" ] && [ "$status" != 0 ] && have_terminal; then
+    printf "osu-perf: stopped with status %s. Press Enter to close.\n" "$status" >&2
+    read -r _ || true
+  fi
 }
 
 # --- main -------------------------------------------------------------------
@@ -843,18 +1754,25 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-load
+init_profiles
+load_profile
 if have_terminal; then
-  main_menu || die "nothing picked"
+  # Esc closes at once, also with --hold.
+  main_menu || {
+    NO_HOLD=1
+    die "nothing picked"
+  }
   remember
 else
+  update_card_rates
   problem="$(problems)"
   [ -z "$problem" ] || die "$problem"
 fi
+remember_profile
 
 build
 
-for id in rate period buffer update pacing slots; do
+for id in rate period update pacing slots; do
   lock "$id" >/dev/null && continue
   if visible "$id" && is_number "${VAL[$id]}"; then
     export "${ENV_VAR[$id]}=${VAL[$id]}"
@@ -862,6 +1780,14 @@ for id in rate period buffer update pacing slots; do
     unset "${ENV_VAR[$id]}"
   fi
 done
+# The buffer: whole periods of the period which alsaforce forces.
+if [ -z "${FIXED[periods]:-}" ]; then
+  if [ -n "${ALSAFORCE_PERIOD:-}" ]; then
+    export ALSAFORCE_BUFFER=$((VAL[periods] * ALSAFORCE_PERIOD))
+  else
+    unset ALSAFORCE_BUFFER
+  fi
+fi
 if [ -n "$EGL_VENDOR_FILE" ]; then
   export __EGL_VENDOR_LIBRARY_FILENAMES="$EGL_VENDOR_FILE"
   info "using the patched Mesa (${VAL[mesa]})"
@@ -884,7 +1810,7 @@ fi
 [ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
 
 run=("$ALSAFORCE" -- "$OSU_BIN" "$@")
-if [ "${VAL[gamemode]}" = 1 ]; then
+if [ "${VAL[gamemode]}" = 1 ] && visible gamemode; then
   info "starting osu with gamemoderun"
   run=(gamemoderun "${run[@]}")
 fi

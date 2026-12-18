@@ -3,6 +3,8 @@
 {
   lib,
   writeShellApplication,
+  makeDesktopItem,
+  symlinkJoin,
   alsa-utils, # aplay
   coreutils, # realpath, mktemp, chmod --reference, sort
   gawk,
@@ -15,11 +17,10 @@
   pipewire, # pw-dump
   psmisc, # fuser
   wireplumber, # wpctl
+  xdg-terminal-exec,
   alsaforce,
   # The flake that builds osu, by default the one this package comes from.
   flake,
-  # The flake's latest version, for the "GitHub" choice of the recipes.
-  upstreamFlake ? "github:rszyma/osu-perf-launcher",
 }:
 let
   doctor = writeShellApplication {
@@ -34,27 +35,45 @@ let
     ];
     text = builtins.readFile ./doctor.sh;
   };
+
+  # nix comes from the system: it needs the system's config and daemon.
+  launcher = writeShellApplication {
+    name = "osu-perf";
+    runtimeInputs = [
+      alsa-utils
+      coreutils
+      git
+      gum
+      jq
+      pipewire
+      psmisc
+      wireplumber
+    ];
+    text = ''
+      ALSAFORCE=${lib.getExe alsaforce}
+      DOCTOR=${lib.getExe doctor}
+      SELF_FLAKE=${lib.escapeShellArg flake}
+    ''
+    + builtins.readFile ./launcher.sh;
+  };
+
+  # Opens the launcher in the default terminal (xdg-terminal-exec), not in the one which the
+  # app launcher picks for Terminal=true.
+  desktopItem = makeDesktopItem {
+    name = "osu-perf";
+    desktopName = "Osu Perf Launcher";
+    comment = "Build and start osu! with latency settings";
+    exec = "${lib.getExe xdg-terminal-exec} ${lib.getExe launcher} --hold";
+    icon = "applications-games";
+    categories = [ "Game" ];
+  };
 in
-# nix comes from the system: it needs the system's config and daemon.
-writeShellApplication {
+symlinkJoin {
   name = "osu-perf";
-  runtimeInputs = [
-    alsa-utils
-    coreutils
-    git
-    gum
-    jq
-    pipewire
-    psmisc
-    wireplumber
+  paths = [
+    launcher
+    desktopItem
   ];
-  text = ''
-    ALSAFORCE=${lib.getExe alsaforce}
-    DOCTOR=${lib.getExe doctor}
-    SELF_FLAKE=${lib.escapeShellArg flake}
-    UPSTREAM_FLAKE=${lib.escapeShellArg upstreamFlake}
-  ''
-  + builtins.readFile ./launcher.sh;
-  passthru = { inherit doctor; };
+  passthru = { inherit doctor launcher; };
   meta.mainProgram = "osu-perf";
 }

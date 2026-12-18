@@ -2,6 +2,9 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     nixpkgs-mesa-pin.url = "github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230"; # (2026-12-01) Pin mesa so it doesn't get rebuilt that often.
+    # The Mesa fix "on, system nixpkgs": osu-perf overrides it with the system's nixpkgs, so that Mesa
+    # matches the system's.
+    nixpkgs-mesa-system.follows = "nixpkgs";
 
     alsaforce.url = "github:rszyma/alsaforce";
     alsaforce.inputs.nixpkgs.follows = "nixpkgs";
@@ -49,10 +52,10 @@
         osu-release = inputs.lazer-tracking.packages.${system}.lazer;
 
         # Mesa with the fix for buffer churn stutters (see the package), from the pinned
-        # nixpkgs (rebuilds rarely) or from nixpkgs (matches the system's Mesa).
+        # nixpkgs (rebuilds rarely) or from the system's nixpkgs (matches its Mesa).
         # Each takes 5 to 20 minutes to compile.
         mesa-fix-pinned = mesaWithFix inputs.nixpkgs-mesa-pin.legacyPackages.${system}.mesa;
-        mesa-fix-system = mesaWithFix pkgs.mesa;
+        mesa-fix-system = mesaWithFix inputs.nixpkgs-mesa-system.legacyPackages.${system}.mesa;
       };
     };
 }

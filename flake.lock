@@ -112,6 +112,9 @@
         "lazer-tracking": "lazer-tracking",
         "nixpkgs": "nixpkgs",
         "nixpkgs-mesa-pin": "nixpkgs-mesa-pin",
+        "nixpkgs-mesa-system": [
+          "nixpkgs"
+        ],
         "osu-framework-with-patches": "osu-framework-with-patches",
         "osu-with-patches": "osu-with-patches"
       }
