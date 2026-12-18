@@ -180,7 +180,7 @@ Fewer periods play hit sounds sooner, but can crackle or pop, sometimes only und
 play a few full maps before you keep a setting. Almost all cards need at least 2: with 1 there is nothing to play while
 the game writes."
   [video]="Whether osu talks to the compositor with Wayland, or with X11 through Xwayland (or xwayland-satellite).
-The patched build defaults to Wayland; the release leaves it to its SDL. Mainly to compare them, and a fallback when one of them breaks.
+Without this setting the release lets its SDL pick, which can be X11 even on Wayland. X11 is mainly to compare, and a fallback when Wayland breaks.
 The patched Mesa and the frame pacing apply only on Wayland: on X11, osu uses GLX with the system's Mesa."
   [update]="Higher rates make input wait less for the next frame, at the cost of more CPU and GPU time.
 With a frame limiter of Unlimited, or a limit at or above this rate, each frame is also drawn right away.
@@ -189,8 +189,12 @@ Only the patched build reads it."
 Only on Wayland with OpenGL and without VSync; other setups draw as if it were off.
 Only the patched build reads it."
   [slots]="The most frames the frame pacing draws per refresh.
-With a compositor which renders late and backs that up with VRR, pick 1: more only costs power.
-Otherwise leave it unset: extra frames make a late frame cost less."
+VRR (variable refresh rate, also FreeSync or Adaptive-Sync) means: the monitor supports it and the compositor has it on for this
+output (on niri: variable-refresh-rate in the output's config). With VRR, a late frame only delays the refresh, so pick 1:
+more frames literally only waste power and do not improve latency. Without VRR, keep 8: they improve latency. A late frame waits a whole refresh; with 8, a backup frame at most 1/8 of a refresh
+older shows instead, so each late frame costs about 7/8 less.
+
+For example, at 60 Hz a late frame costs 16.7 ms with 1, and at most 2.1 ms with 8. At 180 Hz: 5.6 ms with 1, at most 0.7 ms with 8."
   [gamemode]="gamemoded applies the settings of its config while osu runs, for example the CPU governor and the GPU performance level.
 Its renice and ioprio settings also apply to osu."
 )
@@ -205,7 +209,7 @@ check() {
     osu) [[ $v == source || $v == release || $v == path ]] ;;
     osu_src | fw_src) [[ $v == github || $v == locked || $v =~ ^branch:/.+@[^@]+$ || $v == tree:/* || $v =~ ^ref:[a-z][a-z0-9+]*:[^[:space:]]*[^[:space:].,]$ ]] ;;
     mesa) [[ $v == off || $v == on ]] ;;
-    video) [[ $v == unset || $v == wayland || $v == x11 ]] ;;
+    video) [[ $v == wayland || $v == x11 ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
     pacing | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     *)
@@ -224,16 +228,8 @@ check() {
 
 is_number() { [ -n "$1" ] && [ "$1" != unset ]; }
 rate() { if is_number "${VAL[rate]}"; then echo "${VAL[rate]}"; else echo "$DEFAULT_RATE"; fi; }
-# The display protocol osu uses: wayland, x11, or "sdl" when its SDL picks.
-video() {
-  if [ "${VAL[video]}" != unset ]; then
-    echo "${VAL[video]}"
-  elif [ "${VAL[osu]}" = source ]; then
-    echo wayland
-  else
-    echo sdl
-  fi
-}
+# The display protocol osu uses: wayland or x11.
+video() { echo "${VAL[video]}"; }
 
 # Whether the setting applies with the other picks.
 visible() {
@@ -352,6 +348,7 @@ load() {
       device) v="${v/ /,}" ;;                # "<card id> <device>" in the file
       # Their names in earlier versions.
       mesa) [[ $v != pinned && $v != system ]] || v=on ;;
+      video) [ "$v" != unset ] || v=wayland ;;
       *) [ "$v" != default ] || v="unset" ;;
     esac
     # A remembered card which is not plugged in stays: the menu shows it.
@@ -369,6 +366,8 @@ load() {
       osu_src | fw_src) VAL[$id]=locked ;;
       mesa) VAL[$id]=off ;;
       mesa_trim | mesa_scanout) VAL[$id]=1 ;;
+      # Also for the release, whose SDL would pick X11 on some Wayland desktops.
+      video) VAL[$id]=wayland ;;
       device)
         have_terminal ||
           die "no remembered audio device: start osu-perf once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
@@ -438,18 +437,64 @@ label() {
     period:unset) echo "$DEFAULT_PERIOD_MS ms" ;;
     update:unset) echo "$DEFAULT_UPDATE_RATE Hz" ;;
     slots:unset) echo "$DEFAULT_PACING_SLOTS" ;;
-    video:unset) echo "default ($(case "$(video)" in wayland) echo Wayland ;; *) echo "SDL's pick" ;; esac))" ;;
     video:wayland) echo Wayland ;;
     video:x11) echo X11 ;;
     rate:* | update:*) echo "$2 Hz" ;;
-    period:*) echo "$2 frames" ;;
-    periods:*) echo "$2 periods" ;;
+    period:*) echo "$2 frames ($(ms "$2" "$(rate)"))" ;;
+    periods:*)
+      local p="${VAL[period]}"
+      is_number "$p" || p=$(($(rate) * DEFAULT_PERIOD_MS / 1000))
+      echo "$2 periods ($(ms $(($2 * p)) "$(rate)"))"
+      ;;
     *:) echo - ;;
     *) echo "$2" ;;
   esac
 }
 
-# describe ID V: a line about V, or about osu's own value for "unset".
+# about ID: what the setting is for, in the row of the screen. It stays the same whatever the
+# value: the value column shows that, and the picker describes each choice.
+about() {
+  case "$1" in
+    osu) echo "which osu! to run" ;;
+    osu_src) echo "where the code of the patched osu comes from" ;;
+    fw_src) echo "where the code of the patched osu-framework comes from" ;;
+    mesa) echo "osu's own Mesa with the fixes below; the rest of the desktop keeps the system's Mesa" ;;
+    mesa_trim) echo "apply patch to fix microstutters on AMD GPUs with direct scanout" ;;
+    mesa_scanout) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
+    video) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
+    device) echo "the sound card osu plays on directly, without PipeWire in between, for lower audio latency" ;;
+    rate) echo "higher can lower audio latency a little, if the card supports it" ;;
+    period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
+    periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
+    update) echo "higher lowers input latency, for more CPU and GPU time" ;;
+    pacing) echo "lowers input latency: each frame is drawn just before the screen shows it" ;;
+    slots) echo "recommended: 1 with VRR, 8 without VRR" ;;
+    gamemode) echo "runs osu with gamemode, which applies its performance settings while osu runs" ;;
+  esac
+}
+
+# warning ID: a problem with the value of the setting, after its row; empty if none.
+warning() {
+  local plays=0
+  case "$1:${VAL[$1]}" in
+    osu:source) warn "unofficial: scores are not submitted, no pp" ;;
+    osu:path)
+      case "$(path_kind)" in
+        missing) warn "no osu! in \$PATH" ;;
+        patched | unofficial) warn "unofficial: scores are not submitted, no pp" ;;
+      esac
+      ;;
+    device:skip) ;;
+    device:*) [ -n "${DEVICE_NAME[${VAL[device]}]+x}" ] || warn "not plugged in" ;;
+    rate:unset) ;;
+    rate:*)
+      card_plays "${VAL[rate]}" || plays=$?
+      [ "$plays" != 1 ] || warn "the card does not support this sample rate (it supports $(card_rates_text))"
+      ;;
+  esac
+}
+
+# describe ID V: a line about V in the picker, or about osu's own value for "unset".
 describe() {
   local id="$1" v="$2"
   frames() { echo "$1 frames = $(ms "$1" "$(rate)") at $(rate) Hz"; }
@@ -494,7 +539,8 @@ describe() {
       is_number "$p" || p=$(($(rate) * DEFAULT_PERIOD_MS / 1000))
       frames $((v * p))
       ;;
-    video:*) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
+    video:wayland) echo "osu talks to the compositor directly" ;;
+    video:x11) echo "through Xwayland; the patched Mesa and frame pacing do not apply" ;;
     # Input arrives at a random time, so it waits half a frame on average for the next one.
     update:unset) echo "osu's default: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
     update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
@@ -533,7 +579,7 @@ choices() {
       printf '%s\n' "<branch>" "<tree>" "<ref>"
       ;;
     mesa) printf '%s\n' off on ;;
-    video) printf '%s\n' unset wayland x11 ;;
+    video) printf '%s\n' wayland x11 ;;
     device)
       printf '%s\n' "${DEVICE_KEYS[@]}"
       check device "${VAL[device]}" || echo "${VAL[device]}"
@@ -1175,7 +1221,9 @@ main_menu() {
         args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
         continue
       fi
-      line="$title $padded  $(describe "$id" "${VAL[$id]}")"
+      line="$title $padded  $(about "$id")"
+      problem="$(warning "$id")"
+      [ -z "$problem" ] || line+="  $problem"
       if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
       # alsaforce forces these on whichever device osu opens. Through PipeWire they only size
       # osu's connection to it, and PipeWire's quantum and buffer add their latency on top.
