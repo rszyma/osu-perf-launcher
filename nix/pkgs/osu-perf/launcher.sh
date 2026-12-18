@@ -125,8 +125,9 @@ declare -A WHAT=(
   [device]="audio device" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [video]="display protocol" [update]="update rate" [pacing]="frame pacing" [slots]="frames per refresh" [gamemode]="gamemode"
 )
-# The titles in the rows of the screen, where the fixes show as parts of the patched Mesa.
-declare -A ROW_TITLE=([mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix")
+# The titles in the rows of the screen, where settings which only apply with the row above show as
+# parts of it.
+declare -A ROW_TITLE=([mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="└ Frames per refresh")
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
 # fixes the periods (see load).
 declare -A ENV_VAR=(
@@ -432,7 +433,11 @@ label() {
     *_src:ref:*) echo "${2#ref:}" ;;
     pacing:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
     pacing:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
-    rate:unset | period:unset | update:unset | slots:unset) echo default ;;
+    # Unset shows osu's own value, which it then uses.
+    rate:unset) echo "$DEFAULT_RATE Hz" ;;
+    period:unset) echo "$DEFAULT_PERIOD_MS ms" ;;
+    update:unset) echo "$DEFAULT_UPDATE_RATE Hz" ;;
+    slots:unset) echo "$DEFAULT_PACING_SLOTS" ;;
     video:unset) echo "default ($(case "$(video)" in wayland) echo Wayland ;; *) echo "SDL's pick" ;; esac))" ;;
     video:wayland) echo Wayland ;;
     video:x11) echo X11 ;;
@@ -472,7 +477,7 @@ describe() {
     mesa_scanout:*) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
     device:skip) echo "osu's output device setting stays as it is" ;;
     device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
-    rate:unset) echo "osu's $DEFAULT_RATE Hz" ;;
+    rate:unset) echo "osu's default" ;;
     rate:*)
       local plays=0
       card_plays "$v" || plays=$?
@@ -482,7 +487,7 @@ describe() {
         *) echo ;;
       esac
       ;;
-    period:unset) echo "osu's $DEFAULT_PERIOD_MS ms" ;;
+    period:unset) echo "osu's default" ;;
     period:*) echo "$(ms "$v" "$(rate)") at $(rate) Hz" ;;
     periods:*)
       local p="${VAL[period]}"
@@ -491,12 +496,12 @@ describe() {
       ;;
     video:*) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
     # Input arrives at a random time, so it waits half a frame on average for the next one.
-    update:unset) echo "osu's $DEFAULT_UPDATE_RATE Hz: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
+    update:unset) echo "osu's default: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
     update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
     pacing:1) echo "the shown frame is the newest it can be" ;;
     pacing:0) echo "frames as fast as the frame limiter allows" ;;
     pacing:*) echo "osu-framework's default (on)" ;;
-    slots:unset) echo "as many as the frame limiter allows, up to $DEFAULT_PACING_SLOTS. Recommended if VRR is unavailable" ;;
+    slots:unset) echo "osu's default: as many as the frame limiter allows. Recommended if VRR is unavailable" ;;
     slots:1) echo "no backups. Recommended with VRR" ;;
     slots:*) echo "at most $v times the refresh rate (so a late frame costs 1/$v of a refresh)" ;;
     gamemode:1) echo "start osu with gamemoderun" ;;
