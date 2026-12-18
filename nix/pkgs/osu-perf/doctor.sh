@@ -34,6 +34,7 @@ report() {
     ok) tag="${green}ok  ${reset}" ;;
     info) tag="${cyan}info${reset}" ;;
     warn) tag="${yellow}warn${reset}" ;;
+    tip) tag="${dim}tip ${reset}" ;;
   esac
   while IFS= read -r line; do
     if [ "$first" = 1 ]; then
@@ -219,36 +220,102 @@ else
   report info PipeWire "not running: the launcher only checks that the card is free"
 fi
 
-# Full and low speed devices behind a high speed (USB 2.0) hub go through its transaction
-# translator: the host starts each transfer in one 125 µs microframe and collects the data
-# 2-3 microframes later. High speed devices (most 4-8 kHz mice) are only repeated by the hub.
-behind_hub="" direct=0
+# USB devices at full or low speed (12 or 1.5 Mbit/s) behind a high speed (USB 2.0) hub go
+# through its transaction translator: the host starts each transfer in one 125 µs microframe
+# and collects the data 2-3 microframes later. The hub passes high speed devices straight through.
+# plural N ONE MANY: "N ONE" or "N MANY".
+plural() { if [ "$1" = 1 ]; then echo "$1 $2"; else echo "$1 $3"; fi; }
+# usb_describe DEV: sets usb_label, usb_port, usb_speed and usb_tt (1 behind a translator).
+usb_describe() {
+  usb_port="${1##*/}"
+  usb_speed="$(read_file "$1/speed")"
+  usb_label="$(read_file "$1/product")"
+  usb_label="${usb_label#"${usb_label%%[![:space:]]*}"}"
+  [ -n "$usb_label" ] || usb_label="$(read_file "$1/idVendor"):$(read_file "$1/idProduct")"
+  usb_tt=0
+  if [[ $usb_port == *.* ]] && { [ "$usb_speed" = 12 ] || [ "$usb_speed" = 1.5 ]; } &&
+    [ "$(read_file "/sys/bus/usb/devices/${usb_port%.*}/speed")" = 480 ]; then
+    usb_tt=1
+  fi
+}
+# usb_mark BAD: a mark for a device line, "!" if BAD is 1, else "✓".
+usb_mark() { if [ "$1" = 1 ]; then echo "$yellow!$reset"; else echo "$green✓$reset"; fi; }
+# usb_where: "port P" plus how it is connected.
+usb_where() {
+  if [[ $usb_port != *.* ]]; then
+    echo "port $usb_port, no hub"
+  elif [ "$usb_tt" = 1 ]; then
+    echo "port $usb_port, behind a USB 2.0 hub, which delays it"
+  else
+    echo "port $usb_port, behind a hub, which passes it straight through"
+  fi
+}
+
+# Keyboards, mice and keypads: devices with an input device (not RGB or Bluetooth chips).
+lines="" slow="" count=0 slow_count=0
 for dev in /sys/bus/usb/devices/[0-9]*-*; do
-  port="${dev##*/}"
-  [[ $port != *:* ]] || continue
-  speed="$(read_file "$dev/speed")"
-  [ "$speed" = 12 ] || [ "$speed" = 1.5 ] || continue
-  # Only devices with an input device: keyboards, mice, keypads (not RGB or Bluetooth chips).
+  [[ ${dev##*/} != *:* ]] || continue
   has_input=0
-  for input in "$dev/$port":*/*/input/input*; do
+  for input in "$dev/${dev##*/}":*/*/input/input*; do
     [ ! -e "$input" ] || { has_input=1; break; }
   done
   [ "$has_input" = 1 ] || continue
-  label="$(read_file "$dev/product")"
-  label="${label#"${label%%[![:space:]]*}"}"
-  [ -n "$label" ] || label="$(read_file "$dev/idVendor"):$(read_file "$dev/idProduct")"
-  if [[ $port == *.* ]] && [ "$(read_file "/sys/bus/usb/devices/${port%.*}/speed")" = 480 ]; then
-    behind_hub+="$label (port $port)"$'\n'
-  else
-    direct=$((direct + 1))
+  usb_describe "$dev"
+  case "$usb_speed" in
+    1.5) polls="polls at 100 Hz at most" ;;
+    12) polls="polls at 1 kHz at most" ;;
+    *) polls="can poll at up to 8 kHz" ;;
+  esac
+  lines+="$(usb_mark "$usb_tt") $usb_label: $usb_speed Mbit/s ($polls), $(usb_where)"$'\n'
+  count=$((count + 1))
+  if [ "$usb_tt" = 1 ]; then
+    lines+="    each key press or click arrives about 0.1-0.4 ms later (estimated)"$'\n'
+    slow+="$usb_label, " slow_count=$((slow_count + 1))
   fi
 done
-if [ -n "$behind_hub" ]; then
-  report info "USB input" "behind a USB 2.0 hub, each key press or click can arrive about 0.1-0.4 ms later:
-${behind_hub%$'\n'}" "plug the one you play with into a port without a hub (lsusb -t: right under a root_hub)"
-elif [ "$direct" -gt 0 ]; then
-  report ok "USB input" "$direct keyboards, mice or keypads at 12 Mbit/s or less, none behind a USB 2.0 hub"
+if [ -n "$slow" ]; then
+  report info "USB input" "$slow_count of $count keyboards, mice and keypads behind a USB 2.0 hub"$'\n'"${lines%$'\n'}" "if you play with ${slow%, }, plug it into a port without a hub (lsusb -t: right under a root_hub)"
+elif [ -n "$lines" ]; then
+  report ok "USB input" "$(plural "$count" "keyboard, mouse or keypad, not delayed by a hub" "keyboards, mice and keypads, none delayed by a hub")"$'\n'"${lines%$'\n'}"
 fi
+
+# USB sound cards. At high speed (480 Mbit/s) they get audio in 125 µs packets, at full speed
+# in 1 ms packets, which adds up to about a millisecond.
+lines="" slow="" count=0 slow_count=0
+for card in /sys/class/sound/card[0-9]*; do
+  dev="$(readlink -f "$card/device/.." 2>/dev/null || true)"
+  [ -f "$dev/speed" ] || continue
+  usb_describe "$dev"
+  case "$usb_speed" in
+    12 | 1.5) packets="1 ms packets" slow+="$usb_label, " slow_count=$((slow_count + 1)) ;;
+    *) packets="125 µs packets" ;;
+  esac
+  bad=0
+  [ "$packets" != "1 ms packets" ] || bad=1
+  lines+="$(usb_mark "$bad") $usb_label: $usb_speed Mbit/s ($packets), $(usb_where)"$'\n'
+  [ "$bad" = 0 ] || lines+="    its sound comes about a millisecond later than at 480 Mbit/s (estimated)"$'\n'
+  count=$((count + 1))
+done
+if [ -n "$slow" ]; then
+  report warn "USB audio" "$(plural "$count" "sound card, at full speed" "sound cards, $slow_count at full speed")"$'\n'"${lines%$'\n'}" "plug ${slow%, } into another port, without the hub or dock (it should show 480 Mbit/s)"
+elif [ -n "$lines" ]; then
+  report ok "USB audio" "$(plural "$count" "sound card, at high speed" "sound cards, all at high speed")"$'\n'"${lines%$'\n'}"
+fi
+
+# What this cannot see, with hints for checking it by hand.
+not_checked() {
+  section "Not checked here"
+  report tip Compositor "whether osu is shown directly (direct scanout), without the compositor drawing it first" \
+    "niri: run \`niri msg action toggle-debug-tint\` while osu plays in fullscreen: it should not turn green"
+  report tip "Keyboard, keypad, mouse" "their own settings: polling rate, and the actuation point of analog keys" \
+    "set them in the device's own app; a shallow actuation point sends the press before the key bottoms out"
+  report tip "Hit sounds" "silence or a slow start at the beginning of the skin's samples sounds late" \
+    "open the samples in an audio editor: the sound should start at once"
+  report tip "After the sound card" "wired headphones add nothing; speakers with built-in processing a few ms; Bluetooth tens of ms"
+  report tip Display "response time and overdrive" "set them in the monitor's menu"
+  report tip "The whole chain" "from key press to sound, the real delay" \
+    "record the key's click and the hit sound with a phone held close to both; the gap between them is the delay"
+}
 
 # --- a running osu ----------------------------------------------------------
 
@@ -263,6 +330,7 @@ fi
 if [ -z "$pid" ] || [ ! -d "/proc/$pid" ]; then
   section osu
   report info "Not running" "start osu and run this again to check what it got"
+  not_checked
   exit 0
 fi
 section "osu (pid $pid)"
@@ -286,7 +354,7 @@ fi
 # process name. The others start with their names, cut to 15 bytes: "Update (GameThread)".
 # BASS's threads take the name of the Audio thread, which creates them after it starts.
 # The patched osu-framework asks for a 0.5 ms slice for the game threads and BASS's threads.
-lines="" default_slice="" missing="" others="" baseline_nice=""
+lines="" default_slice="" missing="" others="" baseline_nice="" main_nice="" lost_nice=""
 declare -A bass_count=()
 bass_order=() other_names=() other_policies=() other_nices=() other_scheds=()
 
@@ -341,7 +409,14 @@ for tid in $(printf '%s\n' "/proc/$pid"/task/* | sed 's|.*/||' | sort -n); do
   if [ -n "$short" ]; then
     describe_thread "$short" "$sched" "$policy" "$task"
     lines+="$(printf '%-6s  %s' "$short" "$thread_desc")"$'\n'
-    [ "$short" != Update ] || [ "$policy" != 0 ] || baseline_nice="$nice"
+    if [ "$policy" = 0 ]; then
+      case "$short" in
+        Input) main_nice="$nice" ;;
+        Update) baseline_nice="$nice" ;;
+      esac
+      # The main thread (Input) starts the others, which inherit its nice value.
+      [ "$short" = Input ] || [ -z "$main_nice" ] || [ "$nice" -le "$main_nice" ] || lost_nice+="$short "
+    fi
   else
     other_names+=("$name") other_policies+=("$policy") other_nices+=("$nice") other_scheds+=("$sched")
   fi
@@ -354,9 +429,10 @@ for desc in "${bass_order[@]}"; do
     lines+="$(printf '%-6s  %s× %s' BASS "$count" "$desc")"$'\n'
   fi
 done
-# Threads which tools made real-time, or reniced apart from the Update thread.
+# Threads which tools made real-time, or reniced apart from the main and Update threads.
 for i in "${!other_names[@]}"; do
-  [ "${other_policies[$i]}" = 0 ] && [ "${other_nices[$i]}" = "${baseline_nice:-0}" ] ||
+  [ "${other_policies[$i]}" = 0 ] &&
+    { [ "${other_nices[$i]}" = "${main_nice:-0}" ] || [ "${other_nices[$i]}" = "${baseline_nice:-0}" ]; } ||
     others+="${other_names[$i]}: ${other_scheds[$i]}, "
 done
 for short in Update Draw Audio; do
@@ -369,11 +445,15 @@ if [ "$missing" = "Update Draw Audio " ]; then
 only the main thread (osu still starting, or single-threaded mode)"
 else
   [ -z "$missing" ] || detail+=$'\n'"not found: ${missing% }"
-  if [ -z "$default_slice" ]; then
+  hint=""
+  [ -z "$default_slice" ] ||
+    hint+="${default_slice% } kept the default slice: a busy CPU can keep them waiting longer."$'\n'"The patched osu-framework asks for 0.5 ms on Linux 6.12 and later"$'\n'
+  [ -z "$lost_nice" ] ||
+    hint+="${lost_nice% } did not get the main thread's nice $main_nice (from gamemode's renice)"$'\n'
+  if [ -z "$hint" ]; then
     report ok "Game threads" "$detail"
   else
-    report info "Game threads" "$detail" "${default_slice% } kept the default slice: a busy CPU can keep them waiting longer.
-The patched osu-framework asks for 0.5 ms on Linux 6.12 and later"
+    report info "Game threads" "$detail" "${hint%$'\n'}"
   fi
 fi
 
@@ -398,8 +478,15 @@ for fd in "/proc/$pid"/fd/*; do
   # A USB card at full speed gets its audio in 1 ms packets instead of 125 µs ones, and behind
   # a USB 2.0 hub also waits for the hub's transaction translator.
   usb_dev="$(readlink -f "/sys/class/sound/card$card/device/.." 2>/dev/null || true)"
-  usb_speed="$(read_file "$usb_dev/speed")"
-  [ -z "$usb_speed" ] || detail+=$'\n'"USB $usb_speed Mbit/s, port ${usb_dev##*/}"
+  usb_speed=""
+  if [ -f "$usb_dev/speed" ]; then
+    usb_describe "$usb_dev"
+    case "$usb_speed" in
+      12 | 1.5) packets="1 ms packets" ;;
+      *) packets="125 µs packets" ;;
+    esac
+    detail+=$'\n'"$usb_label, USB $usb_speed Mbit/s ($packets), $(usb_where)"
+  fi
   differs=""
   for pair in "ALSAFORCE_RATE:$rate" "ALSAFORCE_PERIOD:$period" "ALSAFORCE_BUFFER:$buffer"; do
     want="$(env_of "${pair%%:*}")"
@@ -424,3 +511,5 @@ if grep -q libgamemodeauto "/proc/$pid/maps" 2>/dev/null; then
 else
   report info Gamemode "osu does not run under gamemoderun" "turn on Gamemode in the launcher"
 fi
+
+not_checked
