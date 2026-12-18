@@ -206,10 +206,17 @@ done
 report info "Priority limits" "osu's own threads may use $rtprio and $nicelimit; rtkit $rtkit.
 osu-framework asks for neither, so these matter only to tools which do it for osu"
 
-if [ -n "${WAYLAND_DISPLAY:-}" ] && [[ ${SDL_VIDEODRIVER:-} != *x11* ]]; then
+# SDL3 reads SDL_VIDEO_DRIVER, and the SDL2 name SDL_VIDEODRIVER only when the first one is unset.
+# Of a list such as "x11,wayland", the first driver which starts wins.
+if [ -n "${SDL_VIDEO_DRIVER+x}" ]; then
+  sdl_var=SDL_VIDEO_DRIVER sdl_driver="$SDL_VIDEO_DRIVER"
+else
+  sdl_var=SDL_VIDEODRIVER sdl_driver="${SDL_VIDEODRIVER:-}"
+fi
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ "${sdl_driver%%,*}" != x11 ]; then
   report ok Session "Wayland: frame pacing can work"
 elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
-  report warn Session "Wayland, but SDL_VIDEODRIVER asks for X11: frame pacing works only on Wayland" "unset SDL_VIDEODRIVER for osu"
+  report warn Session "Wayland, but $sdl_var asks for X11: frame pacing works only on Wayland" "unset $sdl_var for osu"
 else
   report info Session "not Wayland: frame pacing works only on Wayland"
 fi
@@ -341,8 +348,13 @@ if [ -z "$environ" ]; then
   report info Variables "cannot read them (another user's process?)"
 else
   none="none of the launcher's"
-  set_vars="$({ grep -E '^(OSU_FRAMEWORK_(MAXIMUM_FPS|FRAME_PACING|FRAME_PACING_MAX_SLOTS|GPU_FENCE)|ALSAFORCE_(RATE|PERIOD|BUFFER)|SDL_VIDEODRIVER)=' <<<"$environ" || true; } | paste -sd' ')"
-  if [ -n "$(env_of WAYLAND_DISPLAY)" ] && [[ $(env_of SDL_VIDEODRIVER) != *x11* ]]; then
+  set_vars="$({ grep -E '^(OSU_FRAMEWORK_(MAXIMUM_FPS|FRAME_PACING|FRAME_PACING_MAX_SLOTS|GPU_FENCE)|ALSAFORCE_(RATE|PERIOD|BUFFER)|SDL_VIDEO_?DRIVER)=' <<<"$environ" || true; } | paste -sd' ')"
+  if grep -q '^SDL_VIDEO_DRIVER=' <<<"$environ"; then
+    osu_driver="$(env_of SDL_VIDEO_DRIVER)"
+  else
+    osu_driver="$(env_of SDL_VIDEODRIVER)"
+  fi
+  if [ -n "$(env_of WAYLAND_DISPLAY)" ] && [ "${osu_driver%%,*}" != x11 ]; then
     report ok Variables "${set_vars:-$none}"
   else
     report warn Variables "${set_vars:-$none}
