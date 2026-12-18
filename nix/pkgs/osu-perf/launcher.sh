@@ -38,13 +38,11 @@ esac
 
 # The directory and the card file keep the launcher's old names, so earlier picks stay.
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/osu-perf-launcher"
-# osu's own sample rate and period (in ms), osu-framework's update
-# rate, and the most frames per refresh of its frame pacing. They stay when the
-# variables are not set.
+# osu's own sample rate and period (in ms), and osu-framework's update rate.
+# They stay when the variables are not set.
 DEFAULT_RATE=44100
 DEFAULT_PERIOD_MS=10
 DEFAULT_UPDATE_RATE=1000
-DEFAULT_PACING_SLOTS=8
 # osu-framework keeps its settings, the audio device among them, here.
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
 
@@ -206,13 +204,23 @@ Caveats:
   Then a slightly older frame shows instead (a whole refresh older with 1 frame per refresh). \`osu-perf doctor\` checks the settings for this.
   The patched osu asks for a short scheduler slice, which makes this rarer on Linux 6.12 or later; older kernels ignore it.
   Real-time priority would make it rarer too, but osu does not ask for it, so a realtime group or rtkit alone changes nothing."
-  [slots]="The most frames the frame pacing draws per refresh.
-VRR (variable refresh rate, also FreeSync or Adaptive-Sync) means: the monitor supports it and the compositor has it on for this
-output (on niri: variable-refresh-rate in the output's config). With VRR, a late frame only delays the refresh, so pick 1:
-more frames literally only waste power and do not improve latency. Without VRR, keep 8: they improve latency. A late frame waits a whole refresh; with 8, a backup frame at most 1/8 of a refresh
-older shows instead, so each late frame costs about 7/8 less.
+  [slots]="Frame limiter for the frame pacer.
 
-For example, at 60 Hz a late frame costs 16.7 ms with 1, and at most 2.1 ms with 8. At 180 Hz: 5.6 ms with 1, at most 0.7 ms with 8."
+This sets a limit of FPS as a multiple of monitor Hz.
+Increasing this number will increase maximum FPS limit the game will generate.
+However, very important thing to understand, that you have to unlearn from both stable and lazer,
+is that, with Frame Pacer enabled, generating FPS above monitor Hz does NOT impact your latency AT ALL.
+
+The only thing more FPS will do is:
+- Generate more CPU/GPU load and waste electricity;
+- Reduce frame drops (if there are any at all).
+
+So it's recommended to start with 1, and only increase if you're experiencing any frame drops or unevenness.
+Raise it until they disappear.
+
+Note on VRR:
+If both your monitor and compositor support VRR, you should enable it, and then set this option to 1 and forget about it.
+That's because the types of frame delays/drops that the values >1 intend to fix just don't happen with VRR on."
   [gamemode]="gamemoded applies the settings of its config while osu runs, for example the CPU governor and the GPU performance level.
 Its renice and ioprio settings also apply to osu."
 )
@@ -230,6 +238,7 @@ check() {
     video) [[ $v == wayland || $v == x11 ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
     pacing | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
+    slots) [[ $v =~ ^[1-8]$ ]] ;;
     *)
       [ "$v" = unset ] && return 0
       case "$1" in
@@ -237,7 +246,6 @@ check() {
         period) [[ $v =~ ^[1-9][0-9]{0,3}$ ]] && [ "$v" -ge 8 ] && [ "$v" -le 8192 ] ;;
         periods) [[ $v =~ ^[1-9][0-9]?$ ]] && [ "$v" -ge 2 ] && [ "$v" -le 16 ] ;;
         update) [[ $v =~ ^[1-9][0-9]{1,4}$ ]] && [ "$v" -ge 60 ] && [ "$v" -le 10000 ] ;;
-        slots) [[ $v =~ ^[1-8]$ ]] ;;
         *) false ;;
       esac
       ;;
@@ -367,6 +375,8 @@ load() {
       # Their names in earlier versions.
       mesa) [[ $v != pinned && $v != system ]] || v=on ;;
       video) [ "$v" != unset ] || v=wayland ;;
+      # Earlier versions left it to osu-framework, which drew as many as the frame limiter allowed.
+      slots) [[ $v != unset && $v != default ]] || continue ;;
       *) [ "$v" != default ] || v="unset" ;;
     esac
     # A remembered card which is not plugged in stays: the menu shows it.
@@ -396,6 +406,8 @@ load() {
       gamemode) if have_terminal; then VAL[$id]=1; else VAL[$id]=0; fi ;;
       # Most cards need at least 2.
       periods) VAL[$id]=2 ;;
+      # Not unset: osu-framework's own default draws as many as the frame limiter allows.
+      slots) VAL[$id]=1 ;;
       *) VAL[$id]="unset" ;;
     esac
   done
@@ -454,7 +466,6 @@ label() {
     rate:unset) echo "$DEFAULT_RATE Hz" ;;
     period:unset) echo "$DEFAULT_PERIOD_MS ms" ;;
     update:unset) echo "$DEFAULT_UPDATE_RATE Hz" ;;
-    slots:unset) echo "$DEFAULT_PACING_SLOTS" ;;
     video:wayland) echo Wayland ;;
     video:x11) echo X11 ;;
     rate:* | update:*) echo "$2 Hz" ;;
@@ -486,7 +497,7 @@ about() {
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
-    slots) echo "recommended: 1 with VRR, 8 without VRR" ;;
+    slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     gamemode) echo "runs osu with gamemode, which applies its performance settings while osu runs" ;;
   esac
 }
@@ -562,12 +573,9 @@ describe() {
     # Input arrives at a random time, so it waits half a frame on average for the next one.
     update:unset) echo "osu's default: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
     update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
-    pacing:1) echo "a better VSync: latency like at 1000 fps or more, with only a few even frames per refresh" ;;
-    pacing:0) echo "frames as fast as the frame limiter allows, shown at an uneven age" ;;
-    pacing:*) echo "osu-framework's default (on)" ;;
-    slots:unset) echo "osu's default: as many as the frame limiter allows. Recommended if VRR is unavailable" ;;
-    slots:1) echo "no backups. Recommended with VRR" ;;
-    slots:*) echo "at most $v times the refresh rate (so a late frame costs 1/$v of a refresh)" ;;
+    pacing:*) echo "a better VSync: latency like at 1000 fps or more, with only a few even frames per refresh" ;;
+    slots:1) echo "limit FPS to monitor Hz; recommended to leave at 1; increase only if frames drop" ;;
+    slots:*) echo "limit FPS to at most $v times monitor Hz (NOTE: values >1 not recommended unless frames are dropping)" ;;
     gamemode:1) echo "start osu with gamemoderun" ;;
     gamemode:*) echo "start osu without it" ;;
   esac
@@ -578,8 +586,6 @@ rank() {
   case "$1" in
     # Shorter is better: minus the length in µs at the picked sample rate.
     period) echo "$((-$2 * 1000000 / $(rate)))" ;;
-    # Fewer first: with VRR, a late frame without a backup only delays the refresh.
-    slots) echo "$((-$2))" ;;
     *) echo "$2" ;;
   esac
 }
@@ -614,7 +620,10 @@ choices() {
       return
       ;;
     update) default=$DEFAULT_UPDATE_RATE values=(2000 1500) ;;
-    slots) default=$DEFAULT_PACING_SLOTS values=(1) ;;
+    slots)
+      printf '%s\n' 1 2 3 4 5 6 7 8
+      return
+      ;;
     *) return 0 ;;
   esac
   current="${VAL[$id]/#unset/}"
