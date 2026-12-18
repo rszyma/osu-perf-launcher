@@ -968,6 +968,7 @@ profile_menu() {
 }
 
 STATUS=""
+NO_SAVE="" # set when the picks are for this launch only
 
 # choose HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (a KEY).
 # Fails on Esc. The cursor starts on the item with the key AT.
@@ -1232,13 +1233,18 @@ main_menu() {
       fi
       args+=("$line" "$id")
     done 2>>"$errors"
-    # Launch saves the changes too.
+    # Launch saves the changes too; with changes, a second row launches without saving them.
     line="$LAUNCH_LABEL"
     if [ "$changed" = 1 ]; then
       line="${line/#▶ Build and launch/▶ Save, build and launch}"
       line="${line/#▶ Launch/▶ Save and launch}"
     fi
     args+=("$line" launch)
+    if [ "$changed" = 1 ]; then
+      args+=("${LAUNCH_LABEL/ osu/ osu without saving}" launch_unsaved)
+    elif [ "$at" = launch_unsaved ]; then
+      at=launch
+    fi
     if [ -s "$errors" ]; then
       STATUS="$(warn "$(head -n 1 "$errors")")"
       : >"$errors"
@@ -1271,18 +1277,19 @@ main_menu() {
     MENU_POLL=""
     at="$PICKED"
     case "$ACTION:$PICKED" in
-      enter:launch)
+      enter:launch | enter:launch_unsaved)
+        [ "$PICKED" = launch ] || NO_SAVE=1
         problem="$(problems)"
         if [ -z "$problem" ]; then
           menu_erase
           rm -f "$errors"
           return 0
         fi
-        STATUS="$problem"
+        STATUS="$problem" NO_SAVE=""
         ;;
       enter:profile) profile_menu ;;
       save:*) save_picks ;;
-      refresh:* | left:launch | right:launch | left:profile | right:profile | del:*) ;;
+      refresh:* | left:launch* | right:launch* | left:profile | right:profile | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.
         if ! visible "$PICKED"; then
@@ -1893,7 +1900,7 @@ if have_terminal; then
     NO_HOLD=1
     die "nothing picked"
   }
-  remember
+  [ -n "$NO_SAVE" ] || remember
 else
   update_card_rates
   problem="$(problems)"
