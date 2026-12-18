@@ -596,7 +596,7 @@ choices() {
       return
       ;;
     update) default=$DEFAULT_UPDATE_RATE values=(2000 1500) ;;
-    slots) default=$DEFAULT_PACING_SLOTS values=(1 2 3 4) ;;
+    slots) default=$DEFAULT_PACING_SLOTS values=(1) ;;
     *) return 0 ;;
   esac
   current="${VAL[$id]/#unset/}"
