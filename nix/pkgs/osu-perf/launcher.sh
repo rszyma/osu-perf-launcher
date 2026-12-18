@@ -594,7 +594,7 @@ choices() {
   esac
   case "$id" in
     rate) default=$DEFAULT_RATE values=(192000 96000 48000) ;;
-    period) default=$(($(rate) * DEFAULT_PERIOD_MS / 1000)) values=(16 32 64 128 256 512 1024) ;;
+    period) default=$(($(rate) * DEFAULT_PERIOD_MS / 1000)) values=(8 16 32 64 128 256 512 1024) ;;
     periods)
       printf '%s\n' 2 3 4
       [[ ${VAL[periods]} == [234] ]] || echo "${VAL[periods]}"
