@@ -219,6 +219,37 @@ else
   report info PipeWire "not running: the launcher only checks that the card is free"
 fi
 
+# Full and low speed devices behind a high speed (USB 2.0) hub go through its transaction
+# translator: the host starts each transfer in one 125 µs microframe and collects the data
+# 2-3 microframes later. High speed devices (most 4-8 kHz mice) are only repeated by the hub.
+behind_hub="" direct=0
+for dev in /sys/bus/usb/devices/[0-9]*-*; do
+  port="${dev##*/}"
+  [[ $port != *:* ]] || continue
+  speed="$(read_file "$dev/speed")"
+  [ "$speed" = 12 ] || [ "$speed" = 1.5 ] || continue
+  # Only devices with an input device: keyboards, mice, keypads (not RGB or Bluetooth chips).
+  has_input=0
+  for input in "$dev/$port":*/*/input/input*; do
+    [ ! -e "$input" ] || { has_input=1; break; }
+  done
+  [ "$has_input" = 1 ] || continue
+  label="$(read_file "$dev/product")"
+  label="${label#"${label%%[![:space:]]*}"}"
+  [ -n "$label" ] || label="$(read_file "$dev/idVendor"):$(read_file "$dev/idProduct")"
+  if [[ $port == *.* ]] && [ "$(read_file "/sys/bus/usb/devices/${port%.*}/speed")" = 480 ]; then
+    behind_hub+="$label (port $port)"$'\n'
+  else
+    direct=$((direct + 1))
+  fi
+done
+if [ -n "$behind_hub" ]; then
+  report info "USB input" "behind a USB 2.0 hub, each key press or click can arrive about 0.1-0.4 ms later:
+${behind_hub%$'\n'}" "plug the one you play with into a port without a hub (lsusb -t: right under a root_hub)"
+elif [ "$direct" -gt 0 ]; then
+  report ok "USB input" "$direct keyboards, mice or keypads at 12 Mbit/s or less, none behind a USB 2.0 hub"
+fi
+
 # --- a running osu ----------------------------------------------------------
 
 if [ -z "$pid" ]; then
@@ -364,12 +395,20 @@ for fd in "/proc/$pid"/fd/*; do
   fi
   ms() { awk -v f="$1" -v r="$rate" 'BEGIN { printf "%.2f ms", f * 1000 / r }'; }
   detail="$name, exclusive"$'\n'"$rate Hz, period $period frames ($(ms "$period")), buffer $buffer frames ($(ms "$buffer"))"
+  # A USB card at full speed gets its audio in 1 ms packets instead of 125 µs ones, and behind
+  # a USB 2.0 hub also waits for the hub's transaction translator.
+  usb_dev="$(readlink -f "/sys/class/sound/card$card/device/.." 2>/dev/null || true)"
+  usb_speed="$(read_file "$usb_dev/speed")"
+  [ -z "$usb_speed" ] || detail+=$'\n'"USB $usb_speed Mbit/s, port ${usb_dev##*/}"
   differs=""
   for pair in "ALSAFORCE_RATE:$rate" "ALSAFORCE_PERIOD:$period" "ALSAFORCE_BUFFER:$buffer"; do
     want="$(env_of "${pair%%:*}")"
     [ -z "$want" ] || [ "$want" = "${pair#*:}" ] || differs+="${pair%%:*}=$want, the card got ${pair#*:}; "
   done
-  if [ -z "$differs" ]; then
+  if [ "$usb_speed" = 12 ] || [ "$usb_speed" = 1.5 ]; then
+    report warn Audio "$detail"$'\n'"${differs:+${differs%; }$'\n'}at 12 Mbit/s the card gets audio in 1 ms packets instead of 125 µs ones, which adds up to about a millisecond (estimated)" \
+      "plug it into another port, without the hub or dock (lsusb -t should show it at 480M)"
+  elif [ -z "$differs" ]; then
     report ok Audio "$detail"
   else
     report warn Audio "$detail"$'\n'"${differs%; }" "the driver rounded the values to ones it supports: pick those in the launcher"
