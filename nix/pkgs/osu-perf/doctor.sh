@@ -362,6 +362,13 @@ bass_order=() other_names=() other_policies=() other_nices=() other_scheds=()
 # when a normal policy thread kept the default slice.
 describe_thread() { # NAME SCHED POLICY TASK
   local slice
+  # The slice is a setting of the normal scheduler; real-time threads do not use it.
+  case "$3" in
+    1 | 2 | 6)
+      thread_desc="$2 (real-time)"
+      return
+      ;;
+  esac
   slice="$(sed -n 's/^se\.slice[[:space:]]*:[[:space:]]*//p' "$4/sched" 2>/dev/null || true)"
   if [ -n "$slice" ]; then
     thread_desc="$2, slice $(awk -v s="$slice" 'BEGIN { printf "%.2f ms", s / 1e6 }')"
