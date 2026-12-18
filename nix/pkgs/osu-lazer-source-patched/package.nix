@@ -36,7 +36,7 @@
   osuFrameworkSrc,
   nativeWayland ? true,
   # The osu release which osuSrc is based on.
-  osuVersion ? "2026.1117.0",
+  osuVersion ? "2026.1215.0",
 }:
 
 let
@@ -74,7 +74,7 @@ buildDotnetModule (finalAttrs: {
   '';
 
   projectFile = "osu/osu.Desktop/osu.Desktop.csproj";
-  # Without the packs the SDK brings itself: with an SDK of osu's runtime version (10.0.15),
+  # Without the packs the SDK brings itself: with an SDK of osu's runtime version (10.0.16),
   # listing them again fails in configureNuget ("File exists").
   nugetDeps =
     let
@@ -87,10 +87,10 @@ buildDotnetModule (finalAttrs: {
 
   inherit dotnet-sdk;
 
-  # Like the release: self-contained, with the .NET runtime version of osu 2026.1117.0.
+  # Like the release: self-contained, with the .NET runtime version of osu 2026.1215.0.
   selfContainedBuild = true;
   dotnetFlags = [
-    "-p:RuntimeFrameworkVersion=10.0.15"
+    "-p:RuntimeFrameworkVersion=10.0.16"
     "-p:Version=${osuVersion}"
     # osu shows this up to the "+".
     "-p:InformationalVersion=${osuVersion}-lazer+source"
