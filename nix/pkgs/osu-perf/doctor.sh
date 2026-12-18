@@ -251,17 +251,35 @@ not on Wayland: frame pacing is off"
   fi
 fi
 
-# The game threads, as their names start: "Update (GameThread)" is cut to 15 bytes.
-# The patched osu-framework asks for a 0.5 ms slice for them.
-lines="" default_slice="" missing="" others=""
-main_nice=""
-for task in "/proc/$pid"/task/*; do
+# The game threads. osu-framework runs the Input thread on the main thread, which keeps the
+# process name. The others start with their names, cut to 15 bytes: "Update (GameThread)".
+# BASS's threads take the name of the Audio thread, which creates them after it starts.
+# The patched osu-framework asks for a 0.5 ms slice for the game threads and BASS's threads.
+lines="" default_slice="" missing="" others="" baseline_nice=""
+declare -A bass_count=()
+bass_order=() other_names=() other_policies=() other_nices=() other_scheds=()
+
+# Sets thread_desc to "SCHED, slice N ms" for TASK, and notes NAME in default_slice
+# when a normal policy thread kept the default slice.
+describe_thread() { # NAME SCHED POLICY TASK
+  local slice
+  slice="$(sed -n 's/^se\.slice[[:space:]]*:[[:space:]]*//p' "$4/sched" 2>/dev/null || true)"
+  if [ -n "$slice" ]; then
+    thread_desc="$2, slice $(awk -v s="$slice" 'BEGIN { printf "%.2f ms", s / 1e6 }')"
+    [ "$3" != 0 ] || [ "$slice" -le 500000 ] || [[ " $default_slice" == *" $1 "* ]] || default_slice+="$1 "
+  else
+    thread_desc="$2, slice unknown"
+  fi
+}
+
+audio_seen=0
+for tid in $(printf '%s\n' "/proc/$pid"/task/* | sed 's|.*/||' | sort -n); do
+  task="/proc/$pid/task/$tid"
   name="$(read_file "$task/comm")"
   stat="$(read_file "$task/stat")"
   # The fields after "(comm)", which can hold spaces: state is field 3.
   read -ra fields <<<"${stat##*) }"
   nice="${fields[16]:-0}" rtprio="${fields[37]:-0}" policy="${fields[38]:-0}"
-  [ -n "$main_nice" ] || main_nice="$nice"
   case "$policy" in
     0) sched="nice $nice" ;;
     1) sched="FIFO $rtprio" ;;
@@ -271,31 +289,54 @@ for task in "/proc/$pid"/task/*; do
     6) sched="deadline" ;;
     *) sched="policy $policy" ;;
   esac
-  case "$name" in
-    "Input ("* | "Update ("* | "Draw ("* | "Audio ("*)
-      short="${name%% (*}"
-      slice="$(sed -n 's/^se\.slice[[:space:]]*:[[:space:]]*//p' "$task/sched" 2>/dev/null || true)"
-      if [ -n "$slice" ]; then
-        lines+="$(printf '%-6s  %s, slice %s' "$short" "$sched" "$(awk -v s="$slice" 'BEGIN { printf "%.2f ms", s / 1e6 }')")"$'\n'
-        [ "$policy" != 0 ] || [ "$slice" -le 500000 ] || default_slice+="$short "
-      else
-        lines+="$(printf '%-6s  %s, slice unknown' "$short" "$sched")"$'\n'
-      fi
-      ;;
-    *)
-      # Threads which tools made real-time, or reniced on their own.
-      [ "$policy" = 0 ] && [ "$nice" = "$main_nice" ] || others+="$name: $sched, "
-      ;;
-  esac
+  short=""
+  if [ "$tid" = "$pid" ]; then
+    short=Input
+  else
+    case "$name" in
+      "Update ("* | "Draw ("*) short="${name%% (*}" ;;
+      "Audio ("*)
+        if [ "$audio_seen" = 0 ]; then
+          short=Audio audio_seen=1
+        else
+          describe_thread BASS "$sched" "$policy" "$task"
+          [ -n "${bass_count[$thread_desc]:-}" ] || bass_order+=("$thread_desc")
+          bass_count[$thread_desc]=$((${bass_count[$thread_desc]:-0} + 1))
+          continue
+        fi
+        ;;
+    esac
+  fi
+  if [ -n "$short" ]; then
+    describe_thread "$short" "$sched" "$policy" "$task"
+    lines+="$(printf '%-6s  %s' "$short" "$thread_desc")"$'\n'
+    [ "$short" != Update ] || [ "$policy" != 0 ] || baseline_nice="$nice"
+  else
+    other_names+=("$name") other_policies+=("$policy") other_nices+=("$nice") other_scheds+=("$sched")
+  fi
 done
-for short in Input Update Draw Audio; do
+for desc in "${bass_order[@]}"; do
+  count="${bass_count[$desc]}"
+  if [ "$count" = 1 ]; then
+    lines+="$(printf '%-6s  %s' BASS "$desc")"$'\n'
+  else
+    lines+="$(printf '%-6s  %s× %s' BASS "$count" "$desc")"$'\n'
+  fi
+done
+# Threads which tools made real-time, or reniced apart from the Update thread.
+for i in "${!other_names[@]}"; do
+  [ "${other_policies[$i]}" = 0 ] && [ "${other_nices[$i]}" = "${baseline_nice:-0}" ] ||
+    others+="${other_names[$i]}: ${other_scheds[$i]}, "
+done
+for short in Update Draw Audio; do
   [[ $lines == *"$short "* ]] || missing+="$short "
 done
 [ -z "$others" ] || lines+="others  ${others%, }"$'\n'
-if [ -z "$lines" ]; then
-  report info "Game threads" "not found (osu still starting, or single-threaded mode)"
+detail="${lines%$'\n'}"
+if [ "$missing" = "Update Draw Audio " ]; then
+  report info "Game threads" "$detail
+only the main thread (osu still starting, or single-threaded mode)"
 else
-  detail="main thread nice $main_nice"$'\n'"${lines%$'\n'}"
   [ -z "$missing" ] || detail+=$'\n'"not found: ${missing% }"
   if [ -z "$default_slice" ]; then
     report ok "Game threads" "$detail"
