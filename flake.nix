@@ -52,6 +52,10 @@
         # Patched osu with param picker pre-launch.
         launcher = wrapWithParamPicker osu-lazer-source-patched;
 
+        # Checks the system and a running osu for settings which affect latency.
+        # Also: ./result/bin/* doctor
+        doctor = launcher.doctor;
+
         # The launcher like the above, but additionally with a fix for 1-frame
         # microstutters (up to 16ms, depending on refresh rate), which happen specifically
         # when all of the following criteria are met:
