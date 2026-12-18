@@ -1,0 +1,27 @@
+Generated-by: LLM
+
+radeonsi: on GFX10.3 iGPUs without displayable DCC (Raphael, Mendocino), radeonsi picks a DCC
+modifier from the compositor's scanout tranche for PIPE_BIND_SCANOUT, then rejects the same buffer
+in si_check_resource_capability(PIPE_BIND_SCANOUT), so a compositor that imports it with
+GBM_BO_USE_SCANOUT never scans it out. Not reported upstream yet; the same class of bug in RADV:
+https://gitlab.freedesktop.org/mesa/mesa/-/issues/17231
+
+--- a/src/gallium/drivers/radeonsi/si_texture.c
++++ b/src/gallium/drivers/radeonsi/si_texture.c
+@@ -1741,6 +1741,16 @@
+    if ((templ->bind & PIPE_BIND_USE_FRONT_RENDERING) && ac_modifier_has_dcc(modifier))
+       return false;
+ 
++   /* Before GFX12, without displayable DCC (unaligned or with a retile blit), ac_surface marks
++    * every surface with DCC as not displayable, so the importer of a scanout buffer, e.g. a
++    * compositor that imports it with GBM_BO_USE_SCANOUT, rejects it and never scans it out.
++    */
++   if (sscreen->info.gfx_level < GFX12 && (templ->bind & PIPE_BIND_SCANOUT) &&
++       ac_modifier_has_dcc(modifier) &&
++       !sscreen->info.use_display_dcc_unaligned &&
++       !sscreen->info.use_display_dcc_with_retile_blit)
++      return false;
++
+    /* Protected content doesn't support DCC on GFX12. */
+    if (sscreen->info.gfx_level >= GFX12 && templ->bind & PIPE_BIND_PROTECTED &&
+        IS_AMD_FMT_MOD(modifier) &&

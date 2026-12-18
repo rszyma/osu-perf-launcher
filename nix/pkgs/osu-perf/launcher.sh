@@ -110,34 +110,36 @@ done < <(list_devices)
 # --- settings ---------------------------------------------------------------
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
-BUILD_IDS=(osu osu_src fw_src mesa)
-RUNTIME_IDS=(device rate period periods update pacing slots gamemode)
+BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
+RUNTIME_IDS=(video device rate period periods update pacing slots gamemode)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
-  [mesa]="Mesa fix"
+  [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="ALSA device" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
-  [update]="Update rate" [pacing]="Frame pacing" [slots]="Frames per refresh" [gamemode]="Gamemode"
+  [video]="Display protocol" [update]="Update rate" [pacing]="Frame pacing" [slots]="Frames per refresh" [gamemode]="Gamemode"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
-  [mesa]="Mesa fix"
+  [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="audio device" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
-  [update]="update rate" [pacing]="frame pacing" [slots]="frames per refresh" [gamemode]="gamemode"
+  [video]="display protocol" [update]="update rate" [pacing]="frame pacing" [slots]="frames per refresh" [gamemode]="gamemode"
 )
+# The titles in the rows of the screen, where the fixes show as parts of the patched Mesa.
+declare -A ROW_TITLE=([mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix")
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
 # fixes the periods (see load).
 declare -A ENV_VAR=(
   [device]=OSU_PERF_LAUNCHER_CARD [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
-  [update]=OSU_FRAMEWORK_MAXIMUM_FPS [pacing]=OSU_FRAMEWORK_FRAME_PACING
+  [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE
 )
 # The files of the remembered picks.
 declare -A FILE=(
   [osu]=osu [osu_src]=osu-source [fw_src]=framework-source
-  [mesa]=mesa-fix
+  [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
   [device]=soundcard [rate]=rate [period]=period [periods]=periods
-  [update]=update-rate [pacing]=frame-pacing [slots]=pacing-slots [gamemode]=gamemode
+  [video]=display-protocol [update]=update-rate [pacing]=frame-pacing [slots]=pacing-slots [gamemode]=gamemode
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
@@ -155,10 +157,15 @@ the second builds the commit in flake.lock.
 A local clone builds a branch of it as committed; its working tree also takes uncommitted changes of tracked files.
 A flake ref builds what it names, e.g. github:owner/repo/branch."
   [fw_src]="Where the osu-framework code comes from, as for osu."
-  [mesa]="Patched Mesa against stutters with direct scanout on AMD (see PERF_RESEARCH.md). Building it takes 5-20 minutes.
-\"on, pinned nixpkgs\" builds it from a pinned nixpkgs, so it rebuilds rarely, but it is not the Mesa of the system: if they drift too far
-apart (libdrm, LLVM), osu can fail to start or fall back to software rendering. \"on, system nixpkgs\" builds it from the system's nixpkgs
-(the flake registry entry \"nixpkgs\"), so it matches, but rebuilds after Mesa updates."
+  [mesa]="Mesa for osu only, with the fixes picked in the rows below (see PERF_RESEARCH.md). Building it takes 5-20 minutes.
+It comes from a pinned nixpkgs, so it rebuilds rarely, and its version can be older than the system's Mesa. That does no harm:
+it brings its own libraries, and the kernel and the compositor interfaces are stable. To measure a fix, compare it with both fixes off
+(stock Mesa of the same version), not with this row off (the system's Mesa)."
+  [mesa_trim]="Against 1-frame stutters with direct scanout on AMD: Mesa frees spare buffers after 20 frames, and each new buffer costs a copy
+on its first direct scanout, which can make the compositor miss a vblank. With the fix, spare buffers stay until unused for 60 s."
+  [mesa_scanout]="So that osu is scanned out directly at all on compositors with linux-dmabuf v6 (e.g. niri), whose hints Mesa ignores,
+and on AMD iGPUs without displayable DCC (e.g. Ryzen 7000/9000 desktop graphics).
+Without it, the compositor can composite each frame of fullscreen osu on Wayland."
   [device]="A picked card is set as osu's output device before it starts, and PipeWire lets go of the card while osu runs.
 Nothing else can play on it until the game closes."
   [rate]="A higher rate makes a period of the same number of frames shorter, but the gain is small at best and depends on the card.
@@ -171,6 +178,9 @@ At default, osu keeps its own period and buffer, and the buffer row does not app
 Fewer periods play hit sounds sooner, but can crackle or pop, sometimes only under CPU load and as rarely as once a minute or two:
 play a few full maps before you keep a setting. Almost all cards need at least 2: with 1 there is nothing to play while
 the game writes."
+  [video]="Whether osu talks to the compositor with Wayland, or with X11 through Xwayland (or xwayland-satellite).
+The patched build defaults to Wayland; the release leaves it to its SDL. Mainly to compare them, and a fallback when one of them breaks.
+The patched Mesa and the frame pacing apply only on Wayland: on X11, osu uses GLX with the system's Mesa."
   [update]="Higher rates make input wait less for the next frame, at the cost of more CPU and GPU time.
 With a frame limiter of Unlimited, or a limit at or above this rate, each frame is also drawn right away.
 Only the patched build reads it."
@@ -192,10 +202,11 @@ check() {
   local v="$2"
   case "$1" in
     osu) [[ $v == source || $v == release || $v == path ]] ;;
-    osu_src | fw_src) [[ $v == github || $v == locked || $v =~ ^branch:/.+@[^@]+$ || $v == tree:/* || $v =~ ^ref:[a-z][a-z0-9+]*:[^[:space:]]+$ ]] ;;
-    mesa) [[ $v == off || $v == pinned || $v == system ]] ;;
+    osu_src | fw_src) [[ $v == github || $v == locked || $v =~ ^branch:/.+@[^@]+$ || $v == tree:/* || $v =~ ^ref:[a-z][a-z0-9+]*:[^[:space:]]*[^[:space:].,]$ ]] ;;
+    mesa) [[ $v == off || $v == on ]] ;;
+    video) [[ $v == unset || $v == wayland || $v == x11 ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
-    pacing | gamemode) [[ $v =~ ^[01]$ ]] ;;
+    pacing | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     *)
       [ "$v" = unset ] && return 0
       case "$1" in
@@ -212,15 +223,28 @@ check() {
 
 is_number() { [ -n "$1" ] && [ "$1" != unset ]; }
 rate() { if is_number "${VAL[rate]}"; then echo "${VAL[rate]}"; else echo "$DEFAULT_RATE"; fi; }
+# The display protocol osu uses: wayland, x11, or "sdl" when its SDL picks.
+video() {
+  if [ "${VAL[video]}" != unset ]; then
+    echo "${VAL[video]}"
+  elif [ "${VAL[osu]}" = source ]; then
+    echo wayland
+  else
+    echo sdl
+  fi
+}
 
 # Whether the setting applies with the other picks.
 visible() {
   case "$1" in
     osu_src | fw_src) [ "${VAL[osu]}" = source ] ;;
+    mesa) [ "$(video)" != x11 ] ;;
+    mesa_trim | mesa_scanout) [ "$(video)" != x11 ] && [ "${VAL[mesa]}" != off ] ;;
     periods) is_number "${VAL[period]}" ;;
     # Settings of the patched osu-framework: only the patched build gets them.
-    update | pacing) reads_framework_settings ;;
-    slots) reads_framework_settings && [ "${VAL[pacing]}" != 0 ] ;;
+    update) reads_framework_settings ;;
+    pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
+    slots) reads_framework_settings && [ "$(video)" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
     gamemode) [ -z "$(no_gamemode)" ] ;;
     *) true ;;
   esac
@@ -230,10 +254,23 @@ visible() {
 unused_because() {
   case "$1" in
     osu_src | fw_src) echo "only for the patched osu" ;;
+    mesa) echo "only on Wayland" ;;
+    mesa_trim | mesa_scanout)
+      if [ "$(video)" = x11 ]; then echo "only on Wayland"; else echo "only with a patched Mesa"; fi
+      ;;
     periods) echo "only with a period size set" ;;
-    update | pacing) echo "only for the patched osu" ;;
+    update) echo "only for the patched osu" ;;
+    pacing)
+      if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
+      ;;
     slots)
-      if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only with frame pacing on"; fi
+      if ! reads_framework_settings; then
+        echo "only for the patched osu"
+      elif [ "$(video)" = x11 ]; then
+        echo "only on Wayland"
+      else
+        echo "only with frame pacing on"
+      fi
       ;;
     gamemode) no_gamemode ;;
   esac
@@ -302,6 +339,7 @@ load() {
     if [ -n "$v" ]; then
       [ "$id" != device ] || [ "$v" = skip ] || [[ $v == *,* ]] || v="$v,0"
       if [ "$id" != device ] && ! check "$id" "$v"; then
+        [ "$id" != video ] || die "$var=$v is not wayland or x11"
         die "$var=$v is not a ${WHAT[$id]} in ${RANGE[$id]:-1|0}"
       fi
       VAL[$id]="$v" ORIGIN[$id]=env
@@ -311,7 +349,9 @@ load() {
     read -r v <"$(settings_dir)/${FILE[$id]}" || true
     case "$id" in
       device) v="${v/ /,}" ;;                # "<card id> <device>" in the file
-      *) [ "$v" != default ] || v="unset" ;; # its name in earlier versions
+      # Their names in earlier versions.
+      mesa) [[ $v != pinned && $v != system ]] || v=on ;;
+      *) [ "$v" != default ] || v="unset" ;;
     esac
     # A remembered card which is not plugged in stays: the menu shows it.
     if [ "$id" = device ] && [ -n "$v" ] || check "$id" "$v"; then
@@ -327,6 +367,7 @@ load() {
       osu) VAL[$id]=path ;;
       osu_src | fw_src) VAL[$id]=locked ;;
       mesa) VAL[$id]=off ;;
+      mesa_trim | mesa_scanout) VAL[$id]=1 ;;
       device)
         have_terminal ||
           die "no remembered audio device: start osu-perf once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
@@ -381,9 +422,6 @@ label() {
         *) echo installed ;;
       esac
       ;;
-    mesa:off) echo off ;;
-    mesa:pinned) echo "on, pinned nixpkgs" ;;
-    mesa:system) echo "on, system nixpkgs" ;;
     device:skip) echo "as set in osu" ;;
     *_src:github | *_src:locked) src_label "$1" "$2" ;;
     *_src:branch:*)
@@ -392,9 +430,12 @@ label() {
       ;;
     *_src:tree:*) echo "$(tilde "${2#tree:}") (working tree)" ;;
     *_src:ref:*) echo "${2#ref:}" ;;
-    pacing:1 | gamemode:1) echo on ;;
-    pacing:0 | gamemode:0) echo off ;;
+    pacing:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
+    pacing:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
     rate:unset | period:unset | update:unset | slots:unset) echo default ;;
+    video:unset) echo "default ($(case "$(video)" in wayland) echo Wayland ;; *) echo "SDL's pick" ;; esac))" ;;
+    video:wayland) echo Wayland ;;
+    video:x11) echo X11 ;;
     rate:* | update:*) echo "$2 Hz" ;;
     period:*) echo "$2 frames" ;;
     periods:*) echo "$2 periods" ;;
@@ -426,9 +467,9 @@ describe() {
     *_src:"<tree>") echo "the working tree of a local clone…" ;;
     *_src:ref:*) echo "a flake ref, as typed" ;;
     *_src:"<ref>") echo "a flake ref, typed…" ;;
-    mesa:off) echo "the system's Mesa, unpatched" ;;
-    mesa:pinned) echo "patched; rebuilds rarely, can mismatch the system's Mesa" ;;
-    mesa:system) echo "patched; matches the system's Mesa, rebuilds after its updates" ;;
+    mesa:*) echo "osu's own Mesa with the fixes below; the rest of the desktop keeps the system's Mesa" ;;
+    mesa_trim:*) echo "apply patch to fix microstutters on AMD GPUs with direct scanout" ;;
+    mesa_scanout:*) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
     device:skip) echo "osu's output device setting stays as it is" ;;
     device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
     rate:unset) echo "osu's $DEFAULT_RATE Hz" ;;
@@ -448,6 +489,7 @@ describe() {
       is_number "$p" || p=$(($(rate) * DEFAULT_PERIOD_MS / 1000))
       frames $((v * p))
       ;;
+    video:*) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
     # Input arrives at a random time, so it waits half a frame on average for the next one.
     update:unset) echo "osu's $DEFAULT_UPDATE_RATE Hz: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
     update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
@@ -485,13 +527,14 @@ choices() {
       [[ ${VAL[$id]} != branch:* && ${VAL[$id]} != tree:* && ${VAL[$id]} != ref:* ]] || echo "${VAL[$id]}"
       printf '%s\n' "<branch>" "<tree>" "<ref>"
       ;;
-    mesa) printf '%s\n' off pinned system ;;
+    mesa) printf '%s\n' off on ;;
+    video) printf '%s\n' unset wayland x11 ;;
     device)
       printf '%s\n' "${DEVICE_KEYS[@]}"
       check device "${VAL[device]}" || echo "${VAL[device]}"
       echo skip
       ;;
-    pacing | gamemode) printf '%s\n' 1 0 ;;
+    pacing | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
   esac
   case "$id" in
     rate) default=$DEFAULT_RATE values=(192000 96000 48000) ;;
@@ -1063,7 +1106,7 @@ cycle() {
 # Shows all settings until the user picks Launch; fails on Esc.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local id other section=() args=() width=0 line header problem at=launch value padded pad changed hint
+  local id other section=() args=() width=0 line header problem at=launch value padded pad changed hint title
   local -A COLUMN=()
   local errors
   # Output between two frames would move the screen down: errors of building
@@ -1075,17 +1118,17 @@ main_menu() {
     changed=0
     args=()
     # The profile row, above the sections.
-    line="$(printf "%-19s %s  %s" Profile "$PROFILE" "Enter switches profiles, makes or deletes them")"
+    line="$(printf "%-21s %s  %s" Profile "$PROFILE" "Enter switches profiles, makes or deletes them")"
     args+=("$line" profile)
     for id in "${IDS[@]}"; do
       # Each section gets its own width, so long clone paths do not push the runtime values aside.
       case "$id" in
-        osu) args+=("── Build ──" section) section=("${BUILD_IDS[@]}") ;;
-        device) args+=("── Runtime ──" section) section=("${RUNTIME_IDS[@]}") ;;
+        "${BUILD_IDS[0]}") args+=("── Build ──" section) section=("${BUILD_IDS[@]}") ;;
+        "${RUNTIME_IDS[0]}") args+=("── Runtime ──" section) section=("${RUNTIME_IDS[@]}") ;;
       esac
       # The values column fits every choice of its section, so it does not move when a value
       # changes; it only grows for a longer value typed or picked.
-      if [ "$id" = osu ] || [ "$id" = device ]; then
+      if [ "$id" = "${BUILD_IDS[0]}" ] || [ "$id" = "${RUNTIME_IDS[0]}" ]; then
         if [ -z "${COLUMN[$id]:-}" ]; then
           width=0
           for other in "${section[@]}"; do
@@ -1118,13 +1161,16 @@ main_menu() {
       else
         padded+="  "
       fi
+      # Padded by characters too, for the tree lines of ROW_TITLE.
+      title="${ROW_TITLE[$id]:-${TITLE[$id]}}"
+      title+="$(printf "%*s" "$((21 - ${#title}))" "")"
       # Rows which the other picks make unused stay, greyed out, so rows do not come and go.
       if ! visible "$id"; then
-        line="$(printf "%-19s %s  %s" "${TITLE[$id]}" "$padded" "$(unused_because "$id")")"
+        line="$title $padded  $(unused_because "$id")"
         args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
         continue
       fi
-      line="$(printf "%-19s %s  %s" "${TITLE[$id]}" "$padded" "$(describe "$id" "${VAL[$id]}")")"
+      line="$title $padded  $(describe "$id" "${VAL[$id]}")"
       if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
       # alsaforce forces these on whichever device osu opens. Through PipeWire they only size
       # osu's connection to it, and PipeWire's quantum and buffer add their latency on top.
@@ -1261,11 +1307,36 @@ override_source() {
   esac
 }
 
+# Whether the flake registry pins "nixpkgs" to the system's nixpkgs, as NixOS built from a flake
+# does. Asked once.
+SYSTEM_NIXPKGS=""
+system_nixpkgs() {
+  if [ -z "$SYSTEM_NIXPKGS" ]; then
+    SYSTEM_NIXPKGS=no
+    nix registry list 2>/dev/null | grep -q '^system flake:nixpkgs ' && SYSTEM_NIXPKGS=yes
+  fi
+  [ "$SYSTEM_NIXPKGS" = yes ]
+}
+
+# The fixes picked for the patched Mesa, as in the names of its flake outputs.
+mesa_fixes() {
+  case "${VAL[mesa_trim]}${VAL[mesa_scanout]}" in
+    11) echo trim-scanout ;;
+    10) echo trim ;;
+    01) echo scanout ;;
+    *) echo none ;;
+  esac
+}
+
 # What to build for the picks -> RECIPES, INSTALLABLES and OVERRIDES.
 build_args() {
   local ref
   RECIPES="$SELF_FLAKE"
   INSTALLABLES=() OVERRIDES=()
+  # On NixOS osu loads the system's Mesa from /run/opengl-driver, which needs a glibc at least as
+  # new as the system's. Built from a locked nixpkgs older than the system, EGL fails. So use
+  # the system's nixpkgs when the registry knows it; elsewhere keep the lock.
+  ! system_nixpkgs || OVERRIDES+=(--override-input nixpkgs nixpkgs)
   case "${VAL[osu]}" in
     source)
       INSTALLABLES+=("$RECIPES#osu-source^out")
@@ -1279,9 +1350,7 @@ build_args() {
       OVERRIDES+=(--override-input lazer-tracking "$ref" --option tarball-ttl 0)
       ;;
   esac
-  [ "${VAL[mesa]}" = off ] || INSTALLABLES+=("$RECIPES#mesa-fix-${VAL[mesa]}^out")
-  # The unpinned Mesa fix matches the system: its nixpkgs is the system's, while osu keeps the locked one.
-  [ "${VAL[mesa]}" != system ] || OVERRIDES+=(--override-input nixpkgs-mesa-system nixpkgs)
+  [ "${VAL[mesa]}" = off ] || ! visible mesa || INSTALLABLES+=("$RECIPES#mesa-fix-$(mesa_fixes)^out")
   [ "${#INSTALLABLES[@]}" = 0 ] || command -v nix >/dev/null ||
     die "nix not found: osu-perf builds osu with the system's nix"
 }
@@ -1292,13 +1361,19 @@ build_args() {
 # build times instead. Kept per combination of build picks for the session.
 declare -A ESTIMATE=()
 # The build rows whose pickers show the estimate of each choice.
-ESTIMATED_IDS=" osu mesa "
+ESTIMATED_IDS=" osu mesa mesa_trim mesa_scanout "
 
 # The key of the build picks in ESTIMATE, with ID set to VALUE if given.
 build_key() {
   local id key="$ESTIMATE_PART:"
   for id in "${BUILD_IDS[@]}"; do
-    if [ "$id" = "${1:-}" ]; then key+="$2|"; else key+="${VAL[$id]}|"; fi
+    if [ "$id" = "${1:-}" ]; then
+      key+="$2|"
+    elif visible "$id"; then
+      key+="${VAL[$id]}|"
+    else
+      key+="-|"
+    fi
   done
   echo "$key"
 }
@@ -1372,7 +1447,7 @@ estimate_part() {
 part_of() {
   case "$1" in
     osu) echo osu ;;
-    mesa) echo mesa ;;
+    mesa | mesa_trim | mesa_scanout) echo mesa ;;
     *) echo all ;;
   esac
 }
@@ -1500,6 +1575,9 @@ keep_builds() {
   mkdir -p "$STATE/gc-roots"
   # The roots of the launcher before there was one per kind.
   rm -f "$STATE/gc-root" "$STATE/gc-root-1"
+  # The Mesa roots of the launcher from before the system nixpkgs option was dropped.
+  rm -f "$STATE"/gc-roots/mesa-fix-{pinned,system} \
+    "$STATE"/gc-roots/mesa-fix-{pinned,system}-{trim-scanout,trim,scanout,none}
   for i in "${!INSTALLABLES[@]}"; do
     name="${INSTALLABLES[i]##*#}" name="${name%^*}"
     nix build --out-link "$STATE/gc-roots/$name" "${paths[i]}" 2>/dev/null ||
@@ -1509,7 +1587,7 @@ keep_builds() {
 
 # Builds the picked osu (and Mesa) -> OSU_BIN, EGL_VENDOR_FILE.
 # The state directory keeps a GC root of the newest build of each kind (osu-source,
-# osu-release, mesa-fix-pinned, mesa-fix-system), so a garbage collection keeps
+# osu-release, and each Mesa: mesa-fix-trim, …), so a garbage collection keeps
 # them all, and switching between them does not rebuild.
 build() {
   local out paths=() builder status
@@ -1550,7 +1628,7 @@ build() {
     [ -x "$OSU_BIN" ] || die "the build has no bin/osu!: ${paths[0]}"
     paths=("${paths[@]:1}")
   fi
-  if [ "${VAL[mesa]}" != off ]; then
+  if [ "${VAL[mesa]}" != off ] && visible mesa; then
     EGL_VENDOR_FILE="${paths[0]}/share/glvnd/egl_vendor.d/50_mesa.json"
     [ -r "$EGL_VENDOR_FILE" ] || die "the patched Mesa has no $EGL_VENDOR_FILE"
   fi
@@ -1772,7 +1850,7 @@ remember_profile
 
 build
 
-for id in rate period update pacing slots; do
+for id in rate period video update pacing slots; do
   lock "$id" >/dev/null && continue
   if visible "$id" && is_number "${VAL[$id]}"; then
     export "${ENV_VAR[$id]}=${VAL[$id]}"
@@ -1790,7 +1868,7 @@ if [ -z "${FIXED[periods]:-}" ]; then
 fi
 if [ -n "$EGL_VENDOR_FILE" ]; then
   export __EGL_VENDOR_LIBRARY_FILENAMES="$EGL_VENDOR_FILE"
-  info "using the patched Mesa (${VAL[mesa]})"
+  info "using the patched Mesa (fixes: $(mesa_fixes))"
 fi
 
 KEY="${VAL[device]}"

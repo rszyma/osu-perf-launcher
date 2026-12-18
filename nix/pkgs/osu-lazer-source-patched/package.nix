@@ -74,6 +74,8 @@ buildDotnetModule (finalAttrs: {
   '';
 
   projectFile = "osu/osu.Desktop/osu.Desktop.csproj";
+  # deps.json keeps the packages of earlier osu and framework commits too, so that the launcher
+  # can still build those to compare.
   # Without the packs the SDK brings itself: with an SDK of osu's runtime version (10.0.16),
   # listing them again fails in configureNuget ("File exists").
   nugetDeps =
@@ -133,7 +135,6 @@ buildDotnetModule (finalAttrs: {
       --set OSU_DISABLE_ERROR_REPORTING 1 \
       --set-default OSU_DISABLE_SCORE_SUBMISSION 1 \
       --set-default OSU_DISABLE_REALTIME 1 \
-      --set vblank_mode 0 \
       --set-default DOTNET_GCgen0size 0x10000000
     ln -s osu! $out/bin/osu-lazer
   '';

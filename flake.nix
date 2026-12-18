@@ -2,9 +2,6 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     nixpkgs-mesa-pin.url = "github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230"; # (2026-12-01) Pin mesa so it doesn't get rebuilt that often.
-    # The Mesa fix "on, system nixpkgs": osu-perf overrides it with the system's nixpkgs, so that Mesa
-    # matches the system's.
-    nixpkgs-mesa-system.follows = "nixpkgs";
 
     alsaforce.url = "github:rszyma/alsaforce";
     alsaforce.inputs.nixpkgs.follows = "nixpkgs";
@@ -27,7 +24,29 @@
         inherit system;
         config.allowUnfreePredicate = pkg: inputs.nixpkgs.lib.getName pkg == "osu-lazer";
       };
-      mesaWithFix = mesa: pkgs.callPackage ./nix/pkgs/mesa-with-fix/package.nix { inherit mesa; };
+      # Mesa from the pinned nixpkgs with the picked fixes:
+      # mesa-fix-<trim-scanout|trim|scanout|none>. "none" is stock Mesa of the same version, the
+      # baseline to measure the fixes against. Each takes 5 to 20 minutes to compile.
+      mesaFixes =
+        let
+          inherit (inputs.nixpkgs) lib;
+          inherit (inputs.nixpkgs-mesa-pin.legacyPackages.${system}) mesa;
+          fixes = {
+            trim-scanout = { };
+            trim.scanoutFix = false;
+            scanout.trimFix = false;
+            none = {
+              trimFix = false;
+              scanoutFix = false;
+            };
+          };
+        in
+        lib.mapAttrs' (
+          name: args:
+          lib.nameValuePair "mesa-fix-${name}" (
+            pkgs.callPackage ./nix/pkgs/mesa-with-fix/package.nix ({ inherit mesa; } // args)
+          )
+        ) fixes;
     in
     {
       packages.${system} = {
@@ -51,11 +70,7 @@
         # The stock release, for comparison.
         osu-release = inputs.lazer-tracking.packages.${system}.lazer;
 
-        # Mesa with the fix for buffer churn stutters (see the package), from the pinned
-        # nixpkgs (rebuilds rarely) or from the system's nixpkgs (matches its Mesa).
-        # Each takes 5 to 20 minutes to compile.
-        mesa-fix-pinned = mesaWithFix inputs.nixpkgs-mesa-pin.legacyPackages.${system}.mesa;
-        mesa-fix-system = mesaWithFix inputs.nixpkgs-mesa-system.legacyPackages.${system}.mesa;
-      };
+      }
+      // mesaFixes;
     };
 }
