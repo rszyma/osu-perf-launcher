@@ -17,59 +17,42 @@
   };
 
   outputs =
-    inputs@{ ... }:
+    inputs@{ self, ... }:
     let
       system = "x86_64-linux";
       pkgs = import inputs.nixpkgs {
         inherit system;
         config.allowUnfreePredicate = pkg: inputs.nixpkgs.lib.getName pkg == "osu-lazer";
       };
-      wrapWithMesaFix =
-        pkg:
-        pkgs.callPackage ./nix/pkgs/wrap-with-mesa-fix/package.nix {
-          inherit pkg;
-          inherit (inputs.nixpkgs-mesa-pin.legacyPackages.${system}) mesa;
-        };
-      wrapWithParamPicker =
-        pkg:
-        pkgs.callPackage ./nix/pkgs/wrap-with-param-picker/package.nix {
-          inherit pkg;
-          inherit (inputs.alsaforce.packages.${system}) alsaforce;
-        };
+      mesaWithFix = mesa: pkgs.callPackage ./nix/pkgs/mesa-with-fix/package.nix { inherit mesa; };
     in
     {
-      packages.${system} = rec {
-        default = launcher;
+      packages.${system} = {
+        default = self.packages.${system}.osu-perf;
 
-        # Modified osu!lazer with performance patches.
-        # No online functionality due to build from source.
-        # Compiles pretty quickly - 1-2 minutes max.
-        osu-lazer-source-patched = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
+        # The launcher: picks how to build osu and its latency settings on one screen, then
+        # builds osu from the parts below (with the system's nix) and runs it.
+        # `osu-perf doctor` checks the system and a running osu instead.
+        osu-perf = pkgs.callPackage ./nix/pkgs/osu-perf/package.nix {
+          inherit (inputs.alsaforce.packages.${system}) alsaforce;
+          flake = "path:${self}";
+        };
+        doctor = self.packages.${system}.osu-perf.doctor;
+
+        # osu!lazer built from the osu and osu-framework branches with the latency patches.
+        # No online functionality due to build from source. Compiles in 1-2 minutes.
+        osu-source = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
           osuSrc = inputs.osu-with-patches;
           osuFrameworkSrc = inputs.osu-framework-with-patches;
         };
+        # The stock release, for comparison.
+        osu-release = inputs.lazer-tracking.packages.${system}.lazer;
 
-        # Patched osu with param picker pre-launch.
-        launcher = wrapWithParamPicker osu-lazer-source-patched;
-
-        # Checks the system and a running osu for settings which affect latency.
-        # Also: ./result/bin/* doctor
-        doctor = launcher.doctor;
-
-        # The launcher like the above, but additionally with a fix for 1-frame
-        # microstutters (up to 16ms, depending on refresh rate), which happen specifically
-        # when all of the following criteria are met:
-        # - wayland compositor with direct scanout
-        # - compositor which that leaves little time before each vblank (with a JIT rendering, e.g.
-        #  Mutter's "dynamic max render time", KWin's latency setting.)
-        # - AMD GPU + Mesa + EGL (openGL)
-        # - a frame limiter well above the refresh rate (higher == worse)
-        # It takes a while to compile: 5 to 20 minutes depending on CPU.
-        launcher-with-mesa-fix = wrapWithMesaFix launcher;
-
-        # Stock osu for comparison. From the pickers only the freq/period/buffer options work.
-        stock-osu-lazer = wrapWithParamPicker inputs.lazer-tracking.packages.${system}.lazer;
-        stock-osu-lazer-with-mesa-fix = wrapWithMesaFix (stock-osu-lazer);
+        # Mesa with the fix for buffer churn stutters (see the package), from the pinned
+        # nixpkgs (rebuilds rarely) or from nixpkgs (matches the system's Mesa).
+        # Each takes 5 to 20 minutes to compile.
+        mesa-fix-pinned = mesaWithFix inputs.nixpkgs-mesa-pin.legacyPackages.${system}.mesa;
+        mesa-fix-system = mesaWithFix pkgs.mesa;
       };
     };
 }

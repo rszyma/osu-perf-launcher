@@ -20,6 +20,26 @@
         "type": "github"
       }
     },
+    "lazer-tracking": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797353404,
+        "narHash": "sha256-ecCDtD/c5mCzHdRi/Pri/7qWX9TNsxyJjXCmFzx+V+s=",
+        "owner": "rszyma",
+        "repo": "lazer-tracking",
+        "rev": "f70b91daff3dce5f24d988a80e811f6052fa258f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rszyma",
+        "repo": "lazer-tracking",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796122893,
@@ -89,6 +109,7 @@
     "root": {
       "inputs": {
         "alsaforce": "alsaforce",
+        "lazer-tracking": "lazer-tracking",
         "nixpkgs": "nixpkgs",
         "nixpkgs-mesa-pin": "nixpkgs-mesa-pin",
         "osu-framework-with-patches": "osu-framework-with-patches",

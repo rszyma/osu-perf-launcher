@@ -1,9 +1,12 @@
+# osu-perf: picks how to build osu and its latency settings on one screen, builds it with the
+# system's nix, and runs it. `osu-perf doctor` checks the system and a running osu instead.
 {
   lib,
   writeShellApplication,
   alsa-utils, # aplay
   coreutils, # realpath, mktemp, chmod --reference, sort
   gawk,
+  git, # branches of local clones
   gnugrep,
   gnused,
   gum,
@@ -13,11 +16,12 @@
   psmisc, # fuser
   wireplumber, # wpctl
   alsaforce,
-  pkg,
-  name ? pkg.name,
+  # The flake that builds osu, by default the one this package comes from.
+  flake,
+  # The flake's latest version, for the "GitHub" choice of the recipes.
+  upstreamFlake ? "github:rszyma/osu-perf-launcher",
 }:
 let
-  # Checks the system and a running osu for settings which affect latency.
   doctor = writeShellApplication {
     name = "osu-perf-doctor";
     runtimeInputs = [
@@ -31,11 +35,13 @@ let
     text = builtins.readFile ./doctor.sh;
   };
 in
+# nix comes from the system: it needs the system's config and daemon.
 writeShellApplication {
-  name = "${name}-with-param-picker";
+  name = "osu-perf";
   runtimeInputs = [
     alsa-utils
     coreutils
+    git
     gum
     jq
     pipewire
@@ -43,10 +49,12 @@ writeShellApplication {
     wireplumber
   ];
   text = ''
-    set -- ${lib.escapeShellArg (lib.getExe pkg)} "$@"
     ALSAFORCE=${lib.getExe alsaforce}
     DOCTOR=${lib.getExe doctor}
+    SELF_FLAKE=${lib.escapeShellArg flake}
+    UPSTREAM_FLAKE=${lib.escapeShellArg upstreamFlake}
   ''
-  + builtins.readFile ./launch-wrapper.sh;
+  + builtins.readFile ./launcher.sh;
   passthru = { inherit doctor; };
+  meta.mainProgram = "osu-perf";
 }
