@@ -190,9 +190,22 @@ The patched Mesa and the frame pacing apply only on Wayland: on X11, osu uses GL
   [update]="Higher rates make input wait less for the next frame, at the cost of more CPU and GPU time.
 With a frame limiter of Unlimited, or a limit at or above this rate, each frame is also drawn right away.
 Only the patched build reads it."
-  [pacing]="On, osu draws one frame per refresh and finishes it just before the compositor shows it.
-Only on Wayland with OpenGL and without VSync; other setups draw as if it were off.
-Only the patched build reads it."
+  [pacing]="A better VSync, with latency comparable to 1000 fps or more.
+
+With it enabled, osu measures how long frames take to render,
+and based on this, times each next frame to finish just before the compositor needs it.
+
+Advantages:
+- Virtually same or better latency as uncapped FPS: Shown frames are about as new as at a very high frame rate, while saving CPU and GPU.
+- More even frames (on average); a simple test to tell the difference, is to circle the cursor very fast and check for any uneven spaces between cursor appearances.
+
+Caveats:
+- Works only on Wayland with OpenGL; other setups (e.g. X11 or Vulkan) draw as if it were off.
+- Requires patched osu, so no pp or multiplayer.
+- A frame can be late when the system wakes osu late for it: mostly when the CPU is busy, or with kernel preemption other than full.
+  Then a slightly older frame shows instead (a whole refresh older with 1 frame per refresh). \`osu-perf doctor\` checks the settings for this.
+  The patched osu asks for a short scheduler slice, which makes this rarer on Linux 6.12 or later; older kernels ignore it.
+  Real-time priority would make it rarer too, but osu does not ask for it, so a realtime group or rtkit alone changes nothing."
   [slots]="The most frames the frame pacing draws per refresh.
 VRR (variable refresh rate, also FreeSync or Adaptive-Sync) means: the monitor supports it and the compositor has it on for this
 output (on niri: variable-refresh-rate in the output's config). With VRR, a late frame only delays the refresh, so pick 1:
@@ -472,7 +485,7 @@ about() {
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
-    pacing) echo "lowers input latency: each frame is drawn just before the screen shows it" ;;
+    pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "recommended: 1 with VRR, 8 without VRR" ;;
     gamemode) echo "runs osu with gamemode, which applies its performance settings while osu runs" ;;
   esac
@@ -549,8 +562,8 @@ describe() {
     # Input arrives at a random time, so it waits half a frame on average for the next one.
     update:unset) echo "osu's default: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
     update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
-    pacing:1) echo "the shown frame is the newest it can be" ;;
-    pacing:0) echo "frames as fast as the frame limiter allows" ;;
+    pacing:1) echo "a better VSync: latency like at 1000 fps or more, with only a few even frames per refresh" ;;
+    pacing:0) echo "frames as fast as the frame limiter allows, shown at an uneven age" ;;
     pacing:*) echo "osu-framework's default (on)" ;;
     slots:unset) echo "osu's default: as many as the frame limiter allows. Recommended if VRR is unavailable" ;;
     slots:1) echo "no backups. Recommended with VRR" ;;
