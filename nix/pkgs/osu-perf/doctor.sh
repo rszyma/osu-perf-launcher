@@ -354,7 +354,7 @@ fi
 # process name. The others start with their names, cut to 15 bytes: "Update (GameThread)".
 # BASS's threads take the name of the Audio thread, which creates them after it starts.
 # The patched osu-framework asks for a 0.5 ms slice for the game threads and BASS's threads.
-lines="" default_slice="" missing="" others="" baseline_nice="" main_nice="" lost_nice=""
+lines="" default_slice="" short_slice=0 missing="" others="" baseline_nice="" main_nice="" lost_nice=""
 declare -A bass_count=()
 bass_order=() other_names=() other_policies=() other_nices=() other_scheds=()
 
@@ -365,6 +365,7 @@ describe_thread() { # NAME SCHED POLICY TASK
   slice="$(sed -n 's/^se\.slice[[:space:]]*:[[:space:]]*//p' "$4/sched" 2>/dev/null || true)"
   if [ -n "$slice" ]; then
     thread_desc="$2, slice $(awk -v s="$slice" 'BEGIN { printf "%.2f ms", s / 1e6 }')"
+    [ "$3" != 0 ] || [ "$slice" -gt 500000 ] || short_slice=1
     [ "$3" != 0 ] || [ "$slice" -le 500000 ] || [[ " $default_slice" == *" $1 "* ]] || default_slice+="$1 "
   else
     thread_desc="$2, slice unknown"
@@ -446,8 +447,12 @@ only the main thread (osu still starting, or single-threaded mode)"
 else
   [ -z "$missing" ] || detail+=$'\n'"not found: ${missing% }"
   hint=""
-  [ -z "$default_slice" ] ||
+  if [ -n "$default_slice" ] && [ "$short_slice" = 0 ]; then
+    # No thread asked for a slice: a build without the patch, such as the official osu.
+    hint+="this osu build keeps the default slice; the launcher's source build asks for 0.5 ms, so a busy CPU keeps its game threads waiting less"$'\n'
+  elif [ -n "$default_slice" ]; then
     hint+="${default_slice% } kept the default slice: a busy CPU can keep them waiting longer."$'\n'"The patched osu-framework asks for 0.5 ms on Linux 6.12 and later"$'\n'
+  fi
   [ -z "$lost_nice" ] ||
     hint+="${lost_nice% } did not get the main thread's nice $main_nice (from gamemode's renice)"$'\n'
   if [ -z "$hint" ]; then
