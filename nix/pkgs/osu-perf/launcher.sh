@@ -169,9 +169,14 @@ and on AMD iGPUs without displayable DCC (e.g. Ryzen 7000/9000 desktop graphics)
 Without it, the compositor can composite each frame of fullscreen osu on Wayland."
   [device]="A picked card is set as osu's output device before it starts, and PipeWire lets go of the card while osu runs.
 Nothing else can play on it until the game closes."
-  [rate]="A higher rate makes a period of the same number of frames shorter, but the gain is small at best and depends on the card.
+  [rate]="Most audio latency comes from the period and buffer rows. The rate changes latency only inside the card: its converters
+delay sound by a fixed number of samples, which a higher rate makes shorter, by half a millisecond at most. Many cards run at one
+rate inside and convert the others, so there a higher rate gains nothing.
+A higher rate costs more: osu mixes more samples and a USB card moves more data, so a short period starts to crackle sooner, and
+a longer period to stop it adds more latency than the rate can save.
+A period of the same number of frames is shorter at a higher rate. That is only a shorter period, which the period row gives at any rate.
 A rate the card does not support falls back to another one, which can be worse
-(\`osu-perf doctor\` shows the rate the card got while osu runs). If unsure, leave it unset."
+(\`osu-perf doctor\` shows the rate the card got while osu runs). If unsure, keep 44100 Hz."
   [period]="The game writes audio once per period. Shorter periods give it less time to write the next one.
 The latency comes from the buffer (the row below), a whole number of periods.
 At default, osu keeps its own period and buffer, and the buffer row does not apply."
@@ -463,7 +468,7 @@ about() {
     mesa_scanout) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
     video) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
     device) echo "the sound card osu plays on directly, without PipeWire in between, for lower audio latency" ;;
-    rate) echo "higher can lower audio latency a little, if the card supports it" ;;
+    rate) echo "higher rarely lowers audio latency, and on many cards only adds CPU load and crackles" ;;
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
