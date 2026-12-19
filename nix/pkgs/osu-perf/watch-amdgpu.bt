@@ -1,0 +1,17 @@
+// amdgpu additions to watch.bt.
+
+// amdgpu's atomic check validates the whole display state (bandwidth, clocks) only for a FULL
+// update; for a FAST one it just flips the buffer address.
+fentry:dc_validate_global_state /has_key(@cur, tid)/
+{
+	@full[@cur[tid]] = 1;
+}
+
+// A buffer moved for a flip, for example a scanout buffer which is not one block of VRAM and is
+// copied into one on its first scanout. The flip waits for the copy.
+tracepoint:amdgpu:amdgpu_bo_move /has_key(@cur, tid)/
+{
+	$e = @cur[tid];
+	@moves[$e] += 1;
+	@moved_kib[$e] += (int64)(args.bo_size / 1024);
+}

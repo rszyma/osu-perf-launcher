@@ -1,11 +1,13 @@
 # osu-perf: picks how to build osu and its latency settings on one screen, builds it with the
-# system's nix, and runs it. `osu-perf doctor` checks the system and a running osu instead.
+# system's nix, and runs it. `osu-perf doctor` checks the system and a running osu instead,
+# and `osu-perf doctor --watch` traces page flips during play.
 {
   lib,
   writeShellApplication,
   makeDesktopItem,
   symlinkJoin,
   alsa-utils, # aplay
+  bpftrace, # doctor --watch
   coreutils, # realpath, mktemp, chmod --reference, sort
   gawk,
   git, # branches of local clones
@@ -26,6 +28,7 @@ let
   doctor = writeShellApplication {
     name = "osu-perf-doctor";
     runtimeInputs = [
+      bpftrace
       coreutils
       gawk
       gnugrep
@@ -33,7 +36,11 @@ let
       gzip
       pipewire
     ];
-    text = builtins.readFile ./doctor.sh;
+    text = ''
+      WATCH_BT=${./watch.bt}
+      WATCH_AMDGPU_BT=${./watch-amdgpu.bt}
+    ''
+    + builtins.readFile ./doctor.sh;
   };
 
   # nix comes from the system: it needs the system's config and daemon.

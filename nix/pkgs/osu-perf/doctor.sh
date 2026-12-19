@@ -1,22 +1,55 @@
 # Usage: osu-perf-doctor [--pid PID]
+#        osu-perf-doctor --watch [--slow US] [--all]
 #
 # Checks the system for settings which affect latency in osu, and a running osu
 # (the first process named "osu!", or PID) for what it got. It only reads.
+#
+# With --watch it traces the compositor's page flips with bpftrace (as root) until Ctrl-C:
+# flips that missed their refresh, took more than US microseconds in the kernel (default 500),
+# did a FULL update or moved buffers, or came after new client buffers. --all prints every flip.
+
+usage() {
+  echo "usage: osu-perf-doctor [--pid PID]" >&2
+  echo "       osu-perf-doctor --watch [--slow US] [--all]" >&2
+  exit 2
+}
 
 pid=""
 case "${1:-}" in
   "") ;;
   --pid)
-    [[ ${2:-} =~ ^[0-9]+$ ]] || {
-      echo "usage: osu-perf-doctor [--pid PID]" >&2
-      exit 2
-    }
+    [[ ${2:-} =~ ^[0-9]+$ ]] || usage
     pid="$2"
     ;;
-  *)
-    echo "usage: osu-perf-doctor [--pid PID]" >&2
-    exit 2
+  --watch)
+    args=("$@")
+    shift
+    slow_us=500 all=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --all) all=1 ;;
+        --slow)
+          [[ ${2:-} =~ ^[0-9]+$ ]] || usage
+          slow_us="$2"
+          shift
+          ;;
+        *) usage ;;
+      esac
+      shift
+    done
+    if [ "$(id -u)" != 0 ]; then
+      echo "--watch traces the kernel with bpftrace, which needs root: running it with sudo" >&2
+      exec sudo -- "$0" "${args[@]}"
+    fi
+    prog="$(cat "$WATCH_BT")"
+    amdgpu=0
+    if [ -d /sys/module/amdgpu ]; then
+      amdgpu=1
+      prog+=$'\n'"$(cat "$WATCH_AMDGPU_BT")"
+    fi
+    exec bpftrace --no-warnings -B line -e "$prog" "$((slow_us * 1000))" "$all" "$amdgpu"
     ;;
+  *) usage ;;
 esac
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then

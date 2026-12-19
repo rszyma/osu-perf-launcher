@@ -1,0 +1,285 @@
+// osu-perf doctor --watch: times each page flip of the compositor through the kernel and says
+// whether it made the refresh it was sent for.
+//
+// Positional parameters: $1 = print commits slower than this (ns, from the ioctl to the hardware
+// programmed), $2 = 1 to print every commit, $3 = 1 on amdgpu (FULL updates and buffer moves).
+//
+// "B" is the start of the vertical blank before the refresh that the flip was sent for: the first
+// vblank (timestamp at the end of its blank) after the commit ioctl. A flip is due before B,
+// because drivers latch it at the start of the blank.
+
+BEGIN
+{
+	printf("Times in us from B, the start of the blank before the refresh each flip was sent for (- is before).\n");
+	printf("sent: the commit ioctl; done: hardware programmed. Stages: ioctl, worker start, fence wait, programming.\n");
+	printf("Result: hit, MISS, EARLY (the prediction is wrong), VRR, ?novbl (no vblank seen), ?old (last vblank over 100 ms ago).\n");
+	printf("Printing flips that missed, did a FULL update, moved buffers, came after new client buffers,\n");
+	printf("or took over %d us in the kernel. A summary follows every 10 s. Ctrl-C stops.\n\n", $1 / 1000);
+	@s_latest = -1000000000;
+	// Only the amdgpu probes fill these.
+	@full[(uint64)0] = 1;
+	@moves[(uint64)0] = (int64)0;
+	@moved_kib[(uint64)0] = (int64)0;
+	delete(@full, (uint64)0);
+	delete(@moves, (uint64)0);
+	delete(@moved_kib, (uint64)0);
+}
+
+// The latest vblank of each CRTC, as an anchor for the refresh that a commit is sent for.
+tracepoint:drm:drm_vblank_event
+{
+	@anchor_seq[(int64)args.crtc] = (int64)args.seq;
+	@anchor_t[(int64)args.crtc] = (int64)args.time;
+	@s_vblanks += 1;
+}
+
+fentry:drm_mode_atomic_ioctl
+{
+	@t0[tid] = nsecs;
+}
+
+// The flip event of an atomic commit: from here on the commit is tracked by its event.
+fentry:drm_event_reserve_init /has_key(@t0, tid)/
+{
+	$e = (uint64)args.p;
+	@cur[tid] = $e;
+	@sent[$e] = @t0[tid];
+	@file[$e] = (uint64)args.file_priv;
+	// The flip event comes in an interrupt, so remember who committed.
+	@comm[$e] = comm;
+	// New dmabufs which the compositor imported since its last flip: a client's new buffers,
+	// such as a swapchain which Mesa reallocated.
+	@imports_of[$e] = @imports[pid];
+	delete(@imports, pid);
+}
+
+fentry:drm_prime_fd_to_handle_ioctl
+{
+	@imports[pid] += 1;
+}
+
+fentry:drm_atomic_nonblocking_commit /has_key(@cur, tid)/
+{
+	$s = args.state;
+	$e = @cur[tid];
+	@state_ev[(uint64)$s] = $e;
+	$n = (uint64)$s->dev->mode_config.num_crtc;
+	$i = (uint64)0;
+	unroll (8) {
+		if ($i < $n) {
+			if ($s->crtcs[$i].ptr != 0 && $s->crtcs[$i].new_state != 0 && (uint64)$s->crtcs[$i].new_state->event == $e) {
+				$pipe = (int64)$s->crtcs[$i].ptr->index;
+				@pipe[$e] = $pipe;
+				@pending[@file[$e], $pipe] = $e;
+				$clock = (int64)$s->crtcs[$i].new_state->mode.clock;
+				$ht = (int64)$s->crtcs[$i].new_state->mode.htotal;
+				$vt = (int64)$s->crtcs[$i].new_state->mode.vtotal;
+				$vd = (int64)$s->crtcs[$i].new_state->mode.vdisplay;
+				if ($s->crtcs[$i].new_state->mode.flags & 0x20) { // DRM_MODE_FLAG_DBLSCAN
+					$vt *= 2;
+					$vd *= 2;
+				}
+				// With VRR the blank stretches until the flip, so there is no refresh to miss.
+				if ($s->crtcs[$i].new_state->vrr_enabled) {
+					@unknown[$e] = 1;
+				} else if (!has_key(@anchor_t, $pipe)) {
+					@unknown[$e] = 2;
+				} else if ($clock > 0) {
+					$period = $ht * $vt * 1000000 / $clock;
+					$blank = ($vt - $vd) * $ht * 1000000 / $clock;
+					$d = (int64)@sent[$e] - @anchor_t[$pipe];
+					// An anchor older than 100 ms is too old: the pixel clock drifts from the CPU's.
+					if ($d >= 100000000) {
+						@unknown[$e] = 3;
+					} else if ($period > 0) {
+						$k = $d > 0 ? ($d + $period - 1) / $period : 0;
+						@target_seq[$e] = @anchor_seq[$pipe] + $k;
+						@blank_start[$e] = @anchor_t[$pipe] + $k * $period - $blank;
+					}
+				}
+			}
+		}
+		$i++;
+	}
+}
+
+fexit:drm_mode_atomic_ioctl
+{
+	if (has_key(@cur, tid)) {
+		$e = @cur[tid];
+		@returned[$e] = nsecs;
+		// A failed commit sends no event.
+		if (retval != 0) {
+			delete(@pending, (@file[$e], @pipe[$e]));
+			delete(@sent, $e);
+			delete(@file, $e);
+	delete(@comm, $e);
+	delete(@unknown, $e);
+			delete(@imports_of, $e);
+			delete(@pipe, $e);
+			delete(@target_seq, $e);
+			delete(@blank_start, $e);
+			delete(@returned, $e);
+			delete(@full, $e);
+			delete(@moves, $e);
+			delete(@moved_kib, $e);
+		}
+		delete(@cur, tid);
+	}
+	delete(@t0, tid);
+}
+
+fentry:drm_atomic_helper_wait_for_fences
+{
+	$s = (uint64)args.state;
+	if (has_key(@state_ev, $s)) {
+		@fences_start[@state_ev[$s]] = nsecs;
+	}
+}
+
+fexit:drm_atomic_helper_wait_for_fences
+{
+	$s = (uint64)args.state;
+	if (has_key(@state_ev, $s)) {
+		@fences_done[@state_ev[$s]] = nsecs;
+	}
+}
+
+fentry:drm_atomic_helper_commit_hw_done
+{
+	$s = (uint64)args.state;
+	if (has_key(@state_ev, $s)) {
+		@hw_done[@state_ev[$s]] = nsecs;
+		delete(@state_ev, $s);
+	}
+}
+
+tracepoint:drm:drm_vblank_event_delivered
+{
+	$key = ((uint64)args.file, (int64)args.crtc);
+	if (!has_key(@pending, $key)) {
+		return;
+	}
+	$e = @pending[$key];
+	delete(@pending, $key);
+
+	$now = (int64)nsecs;
+	$sent = (int64)@sent[$e];
+	$ret = (int64)@returned[$e];
+	$f0 = has_key(@fences_start, $e) ? (int64)@fences_start[$e] : $ret;
+	$f1 = has_key(@fences_done, $e) ? (int64)@fences_done[$e] : $f0;
+	$hw = has_key(@hw_done, $e) ? (int64)@hw_done[$e] : $now;
+	$kernel = $hw - $sent;
+	$full = has_key(@full, $e);
+	$moves = (int64)@moves[$e];
+	$imports = (int64)@imports_of[$e];
+	$known = has_key(@target_seq, $e);
+	$late = $known ? (int64)args.seq - @target_seq[$e] : 0;
+
+	@s_flips += 1;
+	@s_missed += $late > 0 ? 1 : 0;
+	@s_full += $full ? 1 : 0;
+	@s_moves += $moves;
+	@s_imports += $imports;
+	if ($kernel > @s_slowest) {
+		@s_slowest = $kernel;
+	}
+	if ($known && $hw - @blank_start[$e] > @s_latest) {
+		@s_latest = $hw - @blank_start[$e];
+		@s_latest_known = 1;
+	}
+
+	if ($2 || $late > 0 || $full || $moves > 0 || $imports > 0 || $kernel > $1) {
+		$why = @unknown[$e];
+		$res = $known ? ($late > 0 ? "MISS  " : ($late < 0 ? "EARLY " : "hit   "))
+			: ($why == 1 ? "VRR   " : ($why == 2 ? "?novbl" : ($why == 3 ? "?old  " : "?     ")));
+		$type = !$3 ? "" : ($full ? " FULL" : " FAST");
+		if ($known) {
+			$b = @blank_start[$e];
+			printf("%s %s crtc%d %s+%d  sent B%+d done B%+d us  stages %d %d %d %d us%s  moves %d (%d KiB)  new buffers %d\n",
+				strftime("%H:%M:%S.%f", nsecs(boot)), @comm[$e], @pipe[$e], $res, $late > 0 ? $late : 0,
+				($sent - $b) / 1000, ($hw - $b) / 1000,
+				($ret - $sent) / 1000, ($f0 - $ret) / 1000, ($f1 - $f0) / 1000, ($hw - $f1) / 1000,
+				$type, $moves, @moved_kib[$e], $imports);
+		} else {
+			printf("%s %s crtc%d %s    kernel %d us  stages %d %d %d %d us%s  moves %d (%d KiB)  new buffers %d\n",
+				strftime("%H:%M:%S.%f", nsecs(boot)), @comm[$e], @pipe[$e], $res, $kernel / 1000,
+				($ret - $sent) / 1000, ($f0 - $ret) / 1000, ($f1 - $f0) / 1000, ($hw - $f1) / 1000,
+				$type, $moves, @moved_kib[$e], $imports);
+		}
+	}
+
+	delete(@sent, $e);
+	delete(@file, $e);
+	delete(@comm, $e);
+	delete(@unknown, $e);
+	delete(@imports_of, $e);
+	delete(@pipe, $e);
+	delete(@target_seq, $e);
+	delete(@blank_start, $e);
+	delete(@returned, $e);
+	delete(@fences_start, $e);
+	delete(@fences_done, $e);
+	delete(@hw_done, $e);
+	delete(@full, $e);
+	delete(@moves, $e);
+	delete(@moved_kib, $e);
+}
+
+interval:s:10
+{
+	if (@s_flips > 0) {
+		printf("%s summary of 10 s: %d vblank events, %d flips, %d missed, %d FULL, %d buffer moves, %d new buffers, slowest kernel %d us",
+			strftime("%H:%M:%S.%f", nsecs(boot)), @s_vblanks, @s_flips, @s_missed, @s_full, @s_moves, @s_imports,
+			@s_slowest / 1000);
+		if (@s_latest_known) {
+			printf(", latest done B%+d us\n", @s_latest / 1000);
+		} else {
+			printf("\n");
+		}
+	}
+	@s_flips = 0;
+	@s_vblanks = 0;
+	@s_missed = 0;
+	@s_full = 0;
+	@s_moves = 0;
+	@s_imports = 0;
+	@s_slowest = 0;
+	@s_latest = -1000000000;
+	@s_latest_known = 0;
+}
+
+END
+{
+	clear(@anchor_seq);
+	clear(@anchor_t);
+	clear(@t0);
+	clear(@cur);
+	clear(@sent);
+	clear(@file);
+	clear(@comm);
+	clear(@unknown);
+	clear(@s_vblanks);
+	clear(@imports);
+	clear(@imports_of);
+	clear(@state_ev);
+	clear(@pipe);
+	clear(@pending);
+	clear(@target_seq);
+	clear(@blank_start);
+	clear(@returned);
+	clear(@fences_start);
+	clear(@fences_done);
+	clear(@hw_done);
+	clear(@full);
+	clear(@moves);
+	clear(@moved_kib);
+	clear(@s_flips);
+	clear(@s_missed);
+	clear(@s_full);
+	clear(@s_moves);
+	clear(@s_imports);
+	clear(@s_slowest);
+	clear(@s_latest);
+	clear(@s_latest_known);
+}
