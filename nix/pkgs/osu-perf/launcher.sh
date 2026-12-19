@@ -541,6 +541,7 @@ warning() {
       card_plays "${VAL[rate]}" || plays=$?
       [ "$plays" != 1 ] || warn "the card does not support this sample rate (it supports $(card_rates_text))"
       ;;
+    deadline:1) deadline_support_text ;;
   esac
 }
 
@@ -597,7 +598,13 @@ describe() {
     pacing:*) echo "a better VSync: latency like at 1000 fps or more, with only a few even frames per refresh" ;;
     slots:1) echo "limit FPS to monitor Hz; recommended to leave at 1; increase only if frames drop" ;;
     slots:*) echo "limit FPS to at most $v times monitor Hz (NOTE: values >1 not recommended unless frames are dropping)" ;;
-    deadline:1) echo "use the compositor's deadline when it reports one" ;;
+    deadline:1)
+      if [ "$COMPOSITOR_DEADLINE" = unknown ]; then
+        echo "use the compositor's deadline when it reports one"
+      else
+        deadline_support_text
+      fi
+      ;;
     deadline:*) echo "find the deadline from late frames" ;;
     gamemode:1) echo "start osu with gamemoderun" ;;
     gamemode:*) echo "start osu without it" ;;
@@ -1205,6 +1212,28 @@ cycle() {
   set_pick "$id" "${list[i]}"
 }
 
+# Whether the compositor offers xx_presentation_deadline_v1: yes, no, or unknown (no Wayland
+# session, or no answer). Asked once, as the compositor does not add the protocol later.
+COMPOSITOR_DEADLINE=""
+check_compositor_deadline() {
+  [ -z "$COMPOSITOR_DEADLINE" ] || return 0
+  local globals
+  if [ -z "${WAYLAND_DISPLAY:-}" ] || ! globals="$(timeout 2 wayland-info 2>/dev/null)"; then
+    COMPOSITOR_DEADLINE=unknown
+  elif [[ $globals == *"'xx_presentation_deadline_manager_v1'"* ]]; then
+    COMPOSITOR_DEADLINE=yes
+  else
+    COMPOSITOR_DEADLINE=no
+  fi
+}
+
+deadline_support_text() {
+  case "$COMPOSITOR_DEADLINE" in
+    yes) good "the compositor reports its deadline" ;;
+    no) warn "the compositor does not report its deadline: frame pacing works as with this off" ;;
+  esac
+}
+
 # Shows all settings until the user picks Launch; fails on Esc.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
@@ -1214,6 +1243,7 @@ main_menu() {
   # Output between two frames would move the screen down: errors of building
   # the rows and of left and right show on the status line instead.
   errors="$(mktemp)"
+  check_compositor_deadline
   while :; do
     check_build
     update_card_rates

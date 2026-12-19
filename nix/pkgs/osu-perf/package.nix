@@ -18,6 +18,7 @@
   jq,
   pipewire, # pw-dump
   psmisc, # fuser
+  wayland-utils, # wayland-info
   wireplumber, # wpctl
   xdg-terminal-exec,
   alsaforce,
@@ -54,6 +55,7 @@ let
       jq
       pipewire
       psmisc
+      wayland-utils
       wireplumber
     ];
     text = ''
