@@ -1923,8 +1923,10 @@ set_osu_device() {
 # Same as pavucontrol -> Configuration -> Off: PipeWire closes the card and
 # desktop audio keeps going on the other cards. The old profile comes back on
 # exit. Without PipeWire, only the busy check runs.
+# PipeWire mutes the outputs of a card that it turns off (on laptops: Speaker
+# and Headphone), so the mixer state from before comes back once it lets go.
 
-PW_DEVICE="" PW_NAME="" PW_PROFILE=""
+PW_DEVICE="" PW_NAME="" PW_PROFILE="" MIXER_STATE=""
 
 take_card() {
   local dump="" off profile free=0 pcms
@@ -1944,6 +1946,11 @@ take_card() {
     # Already off, or no off profile: nothing to restore.
     if [ -n "$off" ] && [ -n "$profile" ] && [ "$profile" != "$off" ]; then
       PW_PROFILE="$profile"
+      MIXER_STATE="$(mktemp)" || die "cannot save the mixer state of $KEY"
+      alsactl -f "$MIXER_STATE" store "$CARD_INDEX" 2>/dev/null || {
+        rm -f "$MIXER_STATE"
+        MIXER_STATE=""
+      }
       wpctl set-profile "$PW_DEVICE" "$off"
     fi
   fi
@@ -1961,6 +1968,12 @@ take_card() {
     info "$KEY is in use by:"
     fuser -v "$pcms" 2>&1 | tail -n +2 >&2 || true
     die "close those programs and try again"
+  fi
+  if [ -n "$MIXER_STATE" ]; then
+    alsactl -f "$MIXER_STATE" restore "$CARD_INDEX" 2>/dev/null ||
+      info "warning: could not set the volume of $KEY back; if there is no sound, unmute it in alsamixer -c $CARD_INDEX"
+    rm -f "$MIXER_STATE"
+    MIXER_STATE=""
   fi
 }
 
@@ -1988,6 +2001,7 @@ cleanup() {
   # The cursor and line wrapping, which the menu turns off.
   ! have_terminal || printf '\e[?7h\e[?25h' >&2
   [ -z "$TMP" ] || rm -f "$TMP"
+  [ -z "$MIXER_STATE" ] || rm -f "$MIXER_STATE"
   give_card_back
   # With --hold, a failure stays readable until Enter.
   if [ -n "$HOLD" ] && [ -z "$NO_HOLD" ] && [ "$status" != 0 ] && have_terminal; then

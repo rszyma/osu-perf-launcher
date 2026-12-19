@@ -6,7 +6,7 @@
   writeShellApplication,
   makeDesktopItem,
   symlinkJoin,
-  alsa-utils, # aplay
+  alsa-utils, # aplay, alsactl
   bpftrace, # doctor --watch
   coreutils, # realpath, mktemp, chmod --reference, sort
   gawk,
