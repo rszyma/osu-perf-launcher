@@ -442,7 +442,7 @@ load() {
         ;;
       # Unset, the patched osu-framework turns it on.
       pacing) if have_terminal; then VAL[$id]=1; else VAL[$id]=""; fi ;;
-      gamemode) if have_terminal; then VAL[$id]=1; else VAL[$id]=0; fi ;;
+      gamemode) VAL[$id]=1 ;;
       # Most cards need at least 2.
       periods) VAL[$id]=2 ;;
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.
