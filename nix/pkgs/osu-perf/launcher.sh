@@ -19,6 +19,7 @@
 #   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
 #   OSU_FRAMEWORK_FRAME_PACING_DEADLINE=1|0
 #   OSU_PERF_LAUNCHER_GAMEMODE=1|0   (1: start osu with gamemoderun)
+#   OSU_PERF_LAUNCHER_PREFIX=COMMAND (e.g. mangohud; osu's command goes after it)
 # Without a terminal, the remembered picks are used: osu gets built with them
 # (the log goes to the state directory), and the audio device must be
 # remembered (or set) and plugged in.
@@ -113,21 +114,21 @@ done < <(list_devices)
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
 BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
-RUNTIME_IDS=(video device rate period periods update pacing slots deadline gamemode)
+RUNTIME_IDS=(video device rate period periods update pacing slots deadline gamemode prefix)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="ALSA device" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
   [video]="Display protocol" [update]="Update rate" [pacing]="Frame pacing" [slots]="Frames per refresh"
-  [deadline]="Compositor deadline" [gamemode]="Gamemode"
+  [deadline]="Compositor deadline" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="audio device" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [video]="display protocol" [update]="update rate" [pacing]="frame pacing" [slots]="frames per refresh"
-  [deadline]="compositor deadline" [gamemode]="gamemode"
+  [deadline]="compositor deadline" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
@@ -139,7 +140,7 @@ declare -A ENV_VAR=(
   [device]=OSU_PERF_LAUNCHER_CARD [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
   [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [deadline]=OSU_FRAMEWORK_FRAME_PACING_DEADLINE
-  [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE
+  [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE [prefix]=OSU_PERF_LAUNCHER_PREFIX
 )
 # The files of the remembered picks.
 declare -A FILE=(
@@ -147,7 +148,7 @@ declare -A FILE=(
   [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
   [device]=soundcard [rate]=rate [period]=period [periods]=periods
   [video]=display-protocol [update]=update-rate [pacing]=frame-pacing [slots]=pacing-slots
-  [deadline]=pacing-deadline [gamemode]=gamemode
+  [deadline]=pacing-deadline [gamemode]=gamemode [prefix]=command-prefix
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
@@ -242,6 +243,12 @@ until the content_update_deadline event (wayland-protocols merge request 454) is
 Other compositors ignore it, and the pacer works as with it off."
   [gamemode]="gamemoded applies the settings of its config while osu runs, for example the CPU governor and the GPU performance level.
 Its renice and ioprio settings also apply to osu."
+  [prefix]="A command which starts osu, for example mangohud, taskset -c 2-5, or env VAR=value.
+osu's command goes after it as its arguments, as with %command% in Steam's launch options:
+COMMAND gamemoderun alsaforce -- osu! ARGS (gamemoderun only with the Gamemode row on).
+bash reads it, so quotes, \$VARIABLES and VAR=value before the command work.
+The command must start osu itself, and stay until osu exits: the sound card goes back to PipeWire once it exits.
+Ctrl+C and the signals of the launcher go to it, not to osu."
 )
 
 # SAVED: the values at the start, to show what changed since.
@@ -258,6 +265,7 @@ check() {
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
     pacing | deadline | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
+    prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
     *)
       [ "$v" = unset ] && return 0
       case "$1" in
@@ -380,8 +388,10 @@ load() {
     v="${var:+${!var:-}}"
     if [ -n "$v" ]; then
       [ "$id" != device ] || [ "$v" = skip ] || [[ $v == *,* ]] || v="$v,0"
+      [ "$id" != prefix ] || v="cmd:$v"
       if [ "$id" != device ] && ! check "$id" "$v"; then
         [ "$id" != video ] || die "$var=$v is not wayland or x11"
+        [ "$id" != prefix ] || die "$var has no command"
         die "$var=$v is not a ${WHAT[$id]} in ${RANGE[$id]:-1|0}"
       fi
       VAL[$id]="$v" ORIGIN[$id]=env
@@ -428,6 +438,7 @@ load() {
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.
       slots) VAL[$id]=1 ;;
       deadline) VAL[$id]=0 ;;
+      prefix) VAL[$id]=none ;;
       *) VAL[$id]="unset" ;;
     esac
   done
@@ -488,6 +499,8 @@ label() {
     update:unset) echo "$DEFAULT_UPDATE_RATE Hz" ;;
     video:wayland) echo Wayland ;;
     video:x11) echo X11 ;;
+    prefix:none) echo none ;;
+    prefix:cmd:*) echo "${2#cmd:}" ;;
     rate:* | update:*) echo "$2 Hz" ;;
     period:*) echo "$2 frames ($(ms "$2" "$(rate)"))" ;;
     periods:*)
@@ -520,6 +533,7 @@ about() {
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     deadline) echo "fewer late frames, with a compositor that tells its deadline (so far only a patched niri)" ;;
     gamemode) echo "runs osu with gamemode, which applies its performance settings while osu runs" ;;
+    prefix) echo "a command to start osu with, e.g. mangohud or taskset" ;;
   esac
 }
 
@@ -608,6 +622,9 @@ describe() {
     deadline:*) echo "find the deadline from late frames" ;;
     gamemode:1) echo "start osu with gamemoderun" ;;
     gamemode:*) echo "start osu without it" ;;
+    prefix:none) echo "start osu without a command before it" ;;
+    prefix:cmd:*) echo "start osu as: ${v#cmd:} … osu!" ;;
+    prefix:"<cmd>") echo "a command, typed…" ;;
   esac
 }
 
@@ -640,6 +657,11 @@ choices() {
       echo skip
       ;;
     pacing | deadline | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
+    prefix)
+      echo none
+      [ "${VAL[prefix]}" = none ] || echo "${VAL[prefix]}"
+      echo "<cmd>"
+      ;;
   esac
   case "$id" in
     rate) default=$DEFAULT_RATE values=(192000 96000 48000) ;;
@@ -1146,6 +1168,16 @@ edit() {
         return
       fi
       PICKED="ref:$typed"
+      ;;
+    prefix:"<cmd>")
+      typed="${VAL[$id]#cmd:}"
+      [ "$typed" != none ] || typed=""
+      typed="$(gum input --header="${TITLE[$id]}: osu's command goes after it, e.g. mangohud" --value="$typed")" || return 0
+      if ! check "$id" "cmd:$typed"; then
+        STATUS="${TITLE[$id]}: no command typed; pick none to start osu without one"
+        return
+      fi
+      PICKED="cmd:$typed"
       ;;
     *_src:"<"*)
       kind="$PICKED"
@@ -2032,6 +2064,10 @@ run=("$ALSAFORCE" -- "$OSU_BIN" "$@")
 if [ "${VAL[gamemode]}" = 1 ] && visible gamemode; then
   info "starting osu with gamemoderun"
   run=(gamemoderun "${run[@]}")
+fi
+if [ "${VAL[prefix]}" != none ]; then
+  info "starting osu with the command prefix: ${VAL[prefix]#cmd:}"
+  run=("$BASH" -c "${VAL[prefix]#cmd:} \"\$@\"" osu-perf-prefix "${run[@]}")
 fi
 
 # Bash runs a trap only after a foreground command ends. `wait` returns at
