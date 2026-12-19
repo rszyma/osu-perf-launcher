@@ -162,6 +162,25 @@ tracepoint:drm:drm_vblank_event_delivered
 	}
 	$e = @pending[$key];
 	delete(@pending, $key);
+	// Rarely the event's commit was not seen (its memory was reused): without a commit time, the
+	// kernel time would read as the whole uptime.
+	if (!has_key(@sent, $e)) {
+		delete(@file, $e);
+		delete(@comm, $e);
+		delete(@unknown, $e);
+		delete(@imports_of, $e);
+		delete(@pipe, $e);
+		delete(@target_seq, $e);
+		delete(@blank_start, $e);
+		delete(@returned, $e);
+		delete(@fences_start, $e);
+		delete(@fences_done, $e);
+		delete(@hw_done, $e);
+		delete(@full, $e);
+		delete(@moves, $e);
+		delete(@moved_kib, $e);
+		return;
+	}
 
 	$now = (int64)nsecs;
 	$sent = (int64)@sent[$e];
