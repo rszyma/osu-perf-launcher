@@ -446,7 +446,8 @@ load() {
       periods) VAL[$id]=2 ;;
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.
       slots) VAL[$id]=1 ;;
-      deadline) VAL[$id]=0 ;;
+      # Compositors without the protocol ignore it: the pacer then works as with it off.
+      deadline) VAL[$id]=1 ;;
       prefix) VAL[$id]=none ;;
       volume) VAL[$id]=desktop ;;
       *) VAL[$id]="unset" ;;
