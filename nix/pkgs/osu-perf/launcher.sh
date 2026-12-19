@@ -11,6 +11,7 @@
 #
 # These variables fix their setting:
 #   OSU_PERF_LAUNCHER_CARD=ID[,DEV]  (e.g. DX1 or DX1,0; skip to not set one)
+#   OSU_PERF_LAUNCHER_VOLUME=1..100|desktop (the card's volume while osu runs)
 #   ALSAFORCE_RATE=HZ                (e.g. 192000)
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128; else the picked periods × period)
@@ -114,30 +115,30 @@ done < <(list_devices)
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
 BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
-RUNTIME_IDS=(video device rate period periods update pacing slots deadline gamemode prefix)
+RUNTIME_IDS=(video device volume rate period periods update pacing slots deadline gamemode prefix)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
-  [device]="ALSA device" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
+  [device]="ALSA device" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
   [video]="Display protocol" [update]="Update rate" [pacing]="Frame pacing" [slots]="Frames per refresh"
   [deadline]="Compositor deadline" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
-  [device]="audio device" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
+  [device]="audio device" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [video]="display protocol" [update]="update rate" [pacing]="frame pacing" [slots]="frames per refresh"
   [deadline]="compositor deadline" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
-declare -A ROW_TITLE=([mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
+declare -A ROW_TITLE=([volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
   [deadline]="└ Compositor deadline")
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
 # fixes the periods (see load).
 declare -A ENV_VAR=(
-  [device]=OSU_PERF_LAUNCHER_CARD [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
+  [device]=OSU_PERF_LAUNCHER_CARD [volume]=OSU_PERF_LAUNCHER_VOLUME [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
   [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [deadline]=OSU_FRAMEWORK_FRAME_PACING_DEADLINE
   [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE [prefix]=OSU_PERF_LAUNCHER_PREFIX
@@ -146,14 +147,14 @@ declare -A ENV_VAR=(
 declare -A FILE=(
   [osu]=osu [osu_src]=osu-source [fw_src]=framework-source
   [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
-  [device]=soundcard [rate]=rate [period]=period [periods]=periods
+  [device]=soundcard [volume]=volume [rate]=rate [period]=period [periods]=periods
   [video]=display-protocol [update]=update-rate [pacing]=frame-pacing [slots]=pacing-slots
   [deadline]=pacing-deadline [gamemode]=gamemode [prefix]=command-prefix
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
 declare -A RANGE=(
-  [rate]="8000..384000 Hz" [period]="8..8192 frames" [periods]="2..16"
+  [volume]="1..100 %" [rate]="8000..384000 Hz" [period]="8..8192 frames" [periods]="2..16"
   [update]="60..10000 Hz" [slots]="1..8"
 )
 declare -A HELP=(
@@ -177,6 +178,11 @@ and on AMD iGPUs without displayable DCC (e.g. Ryzen 7000/9000 desktop graphics)
 Without it, the compositor can composite each frame of fullscreen osu on Wayland."
   [device]="A picked card is set as osu's output device before it starts, and PipeWire lets go of the card while osu runs.
 Nothing else can play on it until the game closes."
+  [volume]="The volume keys of the desktop do not reach osu: they work through PipeWire, which lets go of the card while osu runs.
+At the desktop volume, the card stays at the volume it had before osu started. A percentage sets the card's own volume
+controls to the same loudness as that percentage on the desktop (PipeWire's scale: 50% is -18 dB). Outputs which are muted,
+such as the speakers while headphones are plugged in, stay muted. PipeWire sets the desktop volume again when the game closes.
+Cards with a volume knob of their own, such as many USB DACs, often have no volume control for the system: there it does nothing."
   [rate]="Most audio latency comes from the period and buffer rows. The rate changes latency only inside the card: its converters
 delay sound by a fixed number of samples, which a higher rate makes shorter, by half a millisecond at most. Many cards run at one
 rate inside and convert the others, so there a higher rate gains nothing.
@@ -263,6 +269,7 @@ check() {
     mesa) [[ $v == off || $v == on ]] ;;
     video) [[ $v == wayland || $v == x11 ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
+    volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
     pacing | deadline | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
     prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
@@ -291,6 +298,7 @@ visible() {
     mesa) [ "$(video)" != x11 ] ;;
     mesa_trim | mesa_scanout) [ "$(video)" != x11 ] && [ "${VAL[mesa]}" != off ] ;;
     periods) is_number "${VAL[period]}" ;;
+    volume) [ "${VAL[device]}" != skip ] ;;
     # Settings of the patched osu-framework: only the patched build gets them.
     update) reads_framework_settings ;;
     pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
@@ -309,6 +317,7 @@ unused_because() {
       if [ "$(video)" = x11 ]; then echo "only on Wayland"; else echo "only with a patched Mesa"; fi
       ;;
     periods) echo "only with a period size set" ;;
+    volume) echo "only with an ALSA device picked" ;;
     update) echo "only for the patched osu" ;;
     pacing)
       if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
@@ -439,6 +448,7 @@ load() {
       slots) VAL[$id]=1 ;;
       deadline) VAL[$id]=0 ;;
       prefix) VAL[$id]=none ;;
+      volume) VAL[$id]=desktop ;;
       *) VAL[$id]="unset" ;;
     esac
   done
@@ -484,6 +494,8 @@ label() {
       esac
       ;;
     device:skip) echo "as set in osu" ;;
+    volume:desktop) echo "desktop volume" ;;
+    volume:*) echo "$2%" ;;
     *_src:github | *_src:locked) src_label "$1" "$2" ;;
     *_src:branch:*)
       local v="${2#branch:}"
@@ -525,6 +537,7 @@ about() {
     mesa_scanout) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
     video) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
     device) echo "the sound card osu plays on directly, without PipeWire in between, for lower audio latency" ;;
+    volume) echo "how loud the card plays while osu runs; the desktop's volume keys do not reach osu" ;;
     rate) echo "higher rarely lowers audio latency, and on many cards only adds CPU load and crackles" ;;
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
@@ -587,6 +600,8 @@ describe() {
     mesa_scanout:*) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
     device:skip) echo "osu's output device setting stays as it is" ;;
     device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
+    volume:desktop) echo "the card keeps the volume of the desktop from before osu starts" ;;
+    volume:*) echo "$(volume_db "$v") dB, as loud as $v% on the desktop" ;;
     rate:unset) echo "osu's default" ;;
     rate:*)
       local plays=0
@@ -657,6 +672,11 @@ choices() {
       echo skip
       ;;
     pacing | deadline | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
+    volume)
+      # Right makes it louder. A typed-in value takes its place among the others.
+      echo desktop
+      { printf '%s\n' 10 20 30 40 50 60 70 80 90 100; [ "${VAL[volume]}" = desktop ] || echo "${VAL[volume]}"; } | sort -n -u
+      ;;
     prefix)
       echo none
       [ "${VAL[prefix]}" = none ] || echo "${VAL[prefix]}"
@@ -1925,6 +1945,8 @@ set_osu_device() {
 # exit. Without PipeWire, only the busy check runs.
 # PipeWire mutes the outputs of a card that it turns off (on laptops: Speaker
 # and Headphone), so the mixer state from before comes back once it lets go.
+# The volume row then sets the card's volume, which the desktop's volume keys
+# do not reach while osu runs.
 
 PW_DEVICE="" PW_NAME="" PW_PROFILE="" MIXER_STATE=""
 
@@ -1975,6 +1997,44 @@ take_card() {
     rm -f "$MIXER_STATE"
     MIXER_STATE=""
   fi
+  [ "${VAL[volume]}" = desktop ] || set_volume "${VAL[volume]}"
+}
+
+# PERCENT: its level in dB on PipeWire's volume scale (cubic), e.g. "-18.1".
+volume_db() { awk -v p="$1" 'BEGIN { printf "%.1f", 60 * log(p / 100) / log(10) }'; }
+
+# Sets the card to PERCENT of full volume on PipeWire's scale. The playback controls
+# which are on (or have no switch) go to 0 dB, and Master takes the level, or the
+# first of them if there is no Master. Muted controls stay muted: also the inputs
+# that HDA cards can mix into the output, such as Mic.
+set_volume() {
+  local db re="^Simple mixer control '(.*)',([0-9]+)$" line control info controls=() level
+  db="$(volume_db "$1")"
+  while IFS= read -r line; do
+    [[ $line =~ $re ]] || continue
+    control="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"
+    info="$(amixer -c "$CARD_INDEX" sget "$control" 2>/dev/null)" || continue
+    grep -Eq '^ +Capabilities:.* pvolume( |$)' <<<"$info" || continue
+    ! grep -Eq '^ +[^:]+: Playback .*\[off\]' <<<"$info" || continue
+    controls+=("$control")
+  done < <(amixer -c "$CARD_INDEX" scontrols 2>/dev/null)
+  if [ "${#controls[@]}" = 0 ]; then
+    info "warning: $KEY has no volume control that is on; set its volume on the device"
+    return 0
+  fi
+  level="${controls[0]}"
+  for control in "${controls[@]}"; do
+    [ "$control" != Master,0 ] || level="$control"
+  done
+  for control in "${controls[@]}"; do
+    if [ "$control" = "$level" ]; then
+      amixer -q -c "$CARD_INDEX" -- sset "$control" "${db}dB" 2>/dev/null ||
+        info "warning: could not set the volume of $KEY with ${control%,0}"
+    else
+      amixer -q -c "$CARD_INDEX" -- sset "$control" 0dB 2>/dev/null || true
+    fi
+  done
+  info "volume of $KEY: $1% ($db dB)"
 }
 
 # Looks the card up again by name: after a PipeWire restart, its old id can
