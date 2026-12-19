@@ -432,8 +432,9 @@ load() {
       osu_src | fw_src) VAL[$id]=locked ;;
       mesa) VAL[$id]=off ;;
       mesa_trim | mesa_scanout) VAL[$id]=1 ;;
-      # Also for the release, whose SDL would pick X11 on some Wayland desktops.
-      video) VAL[$id]=wayland ;;
+      # Wayland in a Wayland session, also for the release, whose SDL would pick X11 on some
+      # Wayland desktops.
+      video) if [ -n "${WAYLAND_DISPLAY:-}" ]; then VAL[$id]=wayland; else VAL[$id]=x11; fi ;;
       device)
         have_terminal ||
           die "no remembered audio device: start osu-perf once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
