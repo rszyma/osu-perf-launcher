@@ -217,7 +217,8 @@ tracepoint:drm:drm_vblank_event_delivered
 			$b = @blank_start[$e];
 			printf("%s %s crtc%d %s+%d  sent B%+d done B%+d us  stages %d %d %d %d us%s  moves %d (%d KiB)  new buffers %d\n",
 				strftime("%H:%M:%S.%f", nsecs(boot)), @comm[$e], @pipe[$e], $res, $late > 0 ? $late : 0,
-				($sent - $b) / 1000, ($hw - $b) / 1000,
+				$sent >= $b ? ($sent - $b) / 1000 : -(($b - $sent) / 1000),
+				$hw >= $b ? ($hw - $b) / 1000 : -(($b - $hw) / 1000),
 				($ret - $sent) / 1000, ($f0 - $ret) / 1000, ($f1 - $f0) / 1000, ($hw - $f1) / 1000,
 				$type, $moves, @moved_kib[$e], $imports);
 		} else {
@@ -252,7 +253,8 @@ interval:s:10
 			strftime("%H:%M:%S.%f", nsecs(boot)), @s_vblanks, @s_flips, @s_missed, @s_full, @s_moves, @s_imports,
 			@s_slowest / 1000);
 		if (@s_latest_known) {
-			printf(", latest done B%+d us\n", @s_latest / 1000);
+			$l = @s_latest;
+			printf(", latest done B%+d us\n", $l >= 0 ? $l / 1000 : -((-$l) / 1000));
 		} else {
 			printf("\n");
 		}
