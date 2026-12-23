@@ -1026,7 +1026,7 @@ impl View<'_> {
         lines
     }
 
-    /// Which frame of its candle it is. The up key goes to slower frames, so their numbers are higher.
+    /// Which frame of its candle it is, by its latency. A bare number would look like its place in time.
     fn rank(&self, selection: &Selection) -> Option<String> {
         if self.zoomed {
             return None;
@@ -1035,15 +1035,20 @@ impl View<'_> {
         let candle = &candles.list[candles.column(selection.second)?];
         let shown = selection.frame.shown;
         let frames = ranked_frames(self.session, candle.first, candles.seconds, shown);
-        let rank = frames.len() - frames.iter().position(|frame| frame.shown == shown)?;
-        let (rank, count) = (thousands(rank as u64), thousands(frames.len() as u64));
+        let index = frames.iter().position(|frame| frame.shown == shown)?;
+        let rank = match index {
+            0 => "slowest".to_owned(),
+            _ if index + 1 == frames.len() => "fastest".to_owned(),
+            _ => format!("{} slowest", ordinal(index as u64 + 1)),
+        };
+        let count = thousands(frames.len() as u64);
         // Of old candles, only a few frames are left.
         let kept = if keeps_all(self.session, candle.first) {
             ""
         } else {
-            " kept"
+            "kept "
         };
-        Some(format!("frame {rank} of {count}{kept}, fastest first, "))
+        Some(format!("{rank} of {count} {kept}frames, "))
     }
 
     fn step_line(&self, prefix: &str, name: &str, typical: f32, this: Option<f32>) -> Line {
@@ -1502,6 +1507,18 @@ pub fn frames_of(session: &Session, first: u64, seconds: u64) -> Vec<Frame> {
     frames.sort_by_key(|frame| frame.shown);
     frames.dedup();
     frames
+}
+
+/// 1st, 2nd, 3rd, 4th, 11th, 21st, …
+fn ordinal(n: u64) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{}{suffix}", thousands(n))
 }
 
 /// The frames of these seconds, the slowest first. The one shown at `selected` is never left out.
