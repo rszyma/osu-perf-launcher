@@ -16,6 +16,7 @@
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128; else the picked periods × period)
 #   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
+#   OSU_FRAMEWORK_KEY_DELAY=0..20    (in ms; 0 registers clicks at once)
 #   OSU_FRAMEWORK_FRAME_PACING=1|0
 #   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
 #   OSU_FRAMEWORK_FRAME_PACING_DEADLINE=1|0
@@ -115,20 +116,20 @@ done < <(list_devices)
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
 BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
-RUNTIME_IDS=(video device volume rate period periods update pacing slots deadline gamemode prefix)
+RUNTIME_IDS=(video device volume rate period periods update keydelay pacing slots deadline gamemode prefix)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="ALSA device" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
-  [video]="Display protocol" [update]="Update rate" [pacing]="Frame pacing" [slots]="Frames per refresh"
+  [video]="Display protocol" [update]="Update rate" [keydelay]="Click delay" [pacing]="Frame pacing" [slots]="Frames per refresh"
   [deadline]="Compositor deadline" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="audio device" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
-  [video]="display protocol" [update]="update rate" [pacing]="frame pacing" [slots]="frames per refresh"
+  [video]="display protocol" [update]="update rate" [keydelay]="click delay" [pacing]="frame pacing" [slots]="frames per refresh"
   [deadline]="compositor deadline" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
@@ -139,7 +140,7 @@ declare -A ROW_TITLE=([volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_
 # fixes the periods (see load).
 declare -A ENV_VAR=(
   [device]=OSU_PERF_LAUNCHER_CARD [volume]=OSU_PERF_LAUNCHER_VOLUME [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
-  [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [pacing]=OSU_FRAMEWORK_FRAME_PACING
+  [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [keydelay]=OSU_FRAMEWORK_KEY_DELAY [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [deadline]=OSU_FRAMEWORK_FRAME_PACING_DEADLINE
   [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE [prefix]=OSU_PERF_LAUNCHER_PREFIX
 )
@@ -148,14 +149,14 @@ declare -A FILE=(
   [osu]=osu [osu_src]=osu-source [fw_src]=framework-source
   [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
   [device]=soundcard [volume]=volume [rate]=rate [period]=period [periods]=periods
-  [video]=display-protocol [update]=update-rate [pacing]=frame-pacing [slots]=pacing-slots
+  [video]=display-protocol [update]=update-rate [keydelay]=click-delay [pacing]=frame-pacing [slots]=pacing-slots
   [deadline]=pacing-deadline [gamemode]=gamemode [prefix]=command-prefix
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
 declare -A RANGE=(
   [volume]="1..100 %" [rate]="8000..384000 Hz" [period]="8..8192 frames" [periods]="2..16"
-  [update]="60..10000 Hz" [slots]="1..8"
+  [update]="60..10000 Hz" [keydelay]="0..20 ms" [slots]="1..8"
 )
 declare -A HELP=(
   [osu]="installed runs the osu! in \$PATH without a build; the screen tells from its nix store path whether it is official.
@@ -204,6 +205,19 @@ The patched Mesa and the frame pacing apply only on Wayland: on X11, osu uses GL
   [update]="Higher rates make input wait less for the next frame, at the cost of more CPU and GPU time.
 With a frame limiter of Unlimited, or a limit at or above this rate, each frame is also drawn right away.
 Only the patched build reads it."
+  [keydelay]="Registers keyboard clicks slightly late, just like stable, so that hits feel the same as there.
+
+Stable reads the keys and the cursor together, once per frame. So it judges a click where the cursor is slightly after the key press,
+and a click slightly too early, while the cursor still moves to the circle, can hit. Lazer judges it where the cursor was at the press.
+
+In stable, the delay depends on the frame rate. On average, it is half a frame:
+about 0.5 ms at 1000 fps, 1 ms at 480 fps, 4 ms at 120 fps, and 8 ms with VSync at 60 Hz.
+
+Caveats:
+- Hits and hit sounds come later by the same time.
+- A click slightly too late, when the cursor already leaves the circle, misses more easily.
+- Mouse buttons are not delayed.
+- Needs an osu-framework source with OSU_FRAMEWORK_KEY_DELAY; others ignore it."
   [pacing]="A better VSync, with latency comparable to 1000 fps or more.
 
 With it enabled, osu measures how long frames take to render,
@@ -272,6 +286,7 @@ check() {
     volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
     pacing | deadline | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
+    keydelay) [[ $v =~ ^(0|[1-9][0-9]?)$ ]] && [ "$v" -le 20 ] ;;
     prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
     *)
       [ "$v" = unset ] && return 0
@@ -300,7 +315,7 @@ visible() {
     periods) is_number "${VAL[period]}" ;;
     volume) [ "${VAL[device]}" != skip ] ;;
     # Settings of the patched osu-framework: only the patched build gets them.
-    update) reads_framework_settings ;;
+    update | keydelay) reads_framework_settings ;;
     pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
     slots | deadline) reads_framework_settings && [ "$(video)" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
     gamemode) [ -z "$(no_gamemode)" ] ;;
@@ -318,7 +333,7 @@ unused_because() {
       ;;
     periods) echo "only with a period size set" ;;
     volume) echo "only with an ALSA device picked" ;;
-    update) echo "only for the patched osu" ;;
+    update | keydelay) echo "only for the patched osu" ;;
     pacing)
       if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
       ;;
@@ -447,6 +462,8 @@ load() {
       periods) VAL[$id]=2 ;;
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.
       slots) VAL[$id]=1 ;;
+      # What stable has on average at its default frame limit on a 60 Hz display (480 fps).
+      keydelay) VAL[$id]=1 ;;
       # Compositors without the protocol ignore it: the pacer then works as with it off.
       deadline) VAL[$id]=1 ;;
       prefix) VAL[$id]=none ;;
@@ -516,6 +533,8 @@ label() {
     prefix:none) echo none ;;
     prefix:cmd:*) echo "${2#cmd:}" ;;
     rate:* | update:*) echo "$2 Hz" ;;
+    keydelay:0) echo off ;;
+    keydelay:*) echo "$2 ms" ;;
     period:*) echo "$2 frames ($(ms "$2" "$(rate)"))" ;;
     periods:*)
       local p="${VAL[period]}"
@@ -544,6 +563,7 @@ about() {
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
+    keydelay) echo "registers keyboard clicks slightly late, just like stable" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     deadline) echo "fewer late frames, with a compositor that tells its deadline (so far only a patched niri)" ;;
@@ -626,6 +646,11 @@ describe() {
     # Input arrives at a random time, so it waits half a frame on average for the next one.
     update:unset) echo "osu's default: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
     update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
+    keydelay:0) echo "register clicks at once" ;;
+    keydelay:1) echo "about like stable at 480 fps" ;;
+    keydelay:4) echo "about like stable at 120 fps" ;;
+    keydelay:8) echo "about like stable with VSync at 60 Hz" ;;
+    keydelay:*) echo "register clicks $v ms late" ;;
     pacing:*) echo "a better VSync: latency like at 1000 fps or more, with only a few even frames per refresh" ;;
     slots:1) echo "limit FPS to monitor Hz; recommended to leave at 1; increase only if frames drop" ;;
     slots:*) echo "limit FPS to at most $v times monitor Hz (NOTE: values >1 not recommended unless frames are dropping)" ;;
@@ -696,6 +721,10 @@ choices() {
     update) default=$DEFAULT_UPDATE_RATE values=(2000 1500) ;;
     slots)
       printf '%s\n' 1 2 3 4 5 6 7 8
+      return
+      ;;
+    keydelay)
+      printf '%s\n' 0 1 2 4 8 "${VAL[keydelay]}" | sort -n -u
       return
       ;;
     *) return 0 ;;
@@ -2098,7 +2127,7 @@ remember_profile
 
 build
 
-for id in rate period video update pacing slots deadline; do
+for id in rate period video update keydelay pacing slots deadline; do
   lock "$id" >/dev/null && continue
   if visible "$id" && is_number "${VAL[$id]}"; then
     export "${ENV_VAR[$id]}=${VAL[$id]}"
@@ -2132,6 +2161,7 @@ else
   info "playing on the audio device selected in osu at $settings"
 fi
 [ -z "${OSU_FRAMEWORK_MAXIMUM_FPS:-}" ] || info "updating at up to $OSU_FRAMEWORK_MAXIMUM_FPS Hz"
+[ "${OSU_FRAMEWORK_KEY_DELAY:-0}" = 0 ] || info "registering keyboard clicks $OSU_FRAMEWORK_KEY_DELAY ms late, like stable"
 [ "${OSU_FRAMEWORK_FRAME_PACING:-}" != 0 ] || info "frame pacing off"
 [ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
 [ "${OSU_FRAMEWORK_FRAME_PACING_DEADLINE:-}" != 1 ] || info "frame pacing uses the compositor's deadline if it reports one"
