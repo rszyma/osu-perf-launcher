@@ -75,11 +75,11 @@
     "osu-framework-with-patches": {
       "flake": false,
       "locked": {
-        "lastModified": 1798010229,
-        "narHash": "sha256-ajLC5L71NJhZP2hhXUBiFXMRrMGm9/WkYgWuHE9v5BA=",
+        "lastModified": 1798023314,
+        "narHash": "sha256-UZO10LxZX3FdyvAHy61h/AWX/it16XqpPyBg3zySE/g=",
         "owner": "rszyma",
         "repo": "osu-framework",
-        "rev": "7135f41d1852b09e4e255eddaee7a2209ea12d11",
+        "rev": "51536683bc0644c3f0edf5d80b0681c9e89b6f50",
         "type": "github"
       },
       "original": {
