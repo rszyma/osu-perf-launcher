@@ -5,7 +5,7 @@ use crate::session::{
     Cause, CauseSummary, DRAWS, Frame, GPU, Histogram, NIRI, RENDERS, STEPS, Second, Session,
     Summary, UPDATES, WAITS_FOR_NIRI, WAITS_FOR_SCREEN,
 };
-use crate::text::{BLOCK, BOLD, Color, DIM, Line, PLAIN, Style, color};
+use crate::text::{self, BLOCK, BOLD, Color, DIM, Line, PLAIN, Style, color};
 
 /// Where the charts start.
 const LEFT: usize = 14;
@@ -42,11 +42,24 @@ pub struct Selection {
     pub frame: Frame,
 }
 
+/// The doctor's results, in place of the panel.
+#[derive(Debug, Clone, Copy)]
+pub struct DoctorPage {
+    /// The first line shown of `View::doctor_lines`.
+    pub first: usize,
+    pub live: bool,
+    pub checking: bool,
+}
+
+/// The lines around the results: the title, the keys and an empty line for each.
+pub const DOCTOR_FRAME: usize = 4;
+
 pub struct View<'a> {
     pub session: &'a Session,
     pub selection: Option<Selection>,
     pub zoomed: bool,
     pub help: bool,
+    pub doctor: Option<DoctorPage>,
     /// Whether there are keys to press.
     pub interactive: bool,
     /// The typical latency when the user played the last time, in milliseconds.
@@ -167,6 +180,9 @@ impl View<'_> {
         if self.help {
             return help();
         }
+        if let Some(page) = self.doctor {
+            return self.doctor_page(page);
+        }
         let part = |priority, lines: Vec<Line>| Part {
             priority,
             least: lines.len(),
@@ -224,6 +240,108 @@ impl View<'_> {
                 lines.push(Line::new());
             }
             lines.extend(part.lines);
+        }
+        lines
+    }
+
+    fn doctor_page(&self, page: DoctorPage) -> Vec<Line> {
+        let checks = &self.session.checks;
+        let mut title = Line::styled("  Doctor", BOLD);
+        let state = match (page.live, page.checking) {
+            (true, true) => "   checking...",
+            (true, false) => "",
+            (false, _) => "   as it was in the recording",
+        };
+        title.push(state, DIM);
+        if !checks.is_empty() {
+            let warnings = checks.iter().filter(|check| check.status == "warn");
+            match warnings.count() as u32 {
+                0 => title.push("   no warnings", color(Color::Good)),
+                n => title.push(format!("   {}", plural(n, "warning")), color(Color::Warn)),
+            }
+        }
+
+        let mut results = self.doctor_lines();
+        let count = results.len();
+        let height = self.height.saturating_sub(DOCTOR_FRAME).max(1);
+        let first = page.first.min(count.saturating_sub(height));
+        results.drain(..first);
+        results.truncate(height);
+
+        let mut keys = "  Esc back to the panel".to_owned();
+        if page.live {
+            keys.push_str("   r check again");
+        }
+        if count > height {
+            let last = first + results.len();
+            keys.push_str(&format!("   ↑↓ scroll, {}-{last} of {count}", first + 1));
+        }
+        keys.push_str("   q quit");
+        [
+            vec![title, Line::new()],
+            results,
+            vec![Line::new(), Line::styled(keys, DIM)],
+        ]
+        .concat()
+    }
+
+    /// The checks as `osu-perf doctor` prints them, but wrapped at the width.
+    pub fn doctor_lines(&self) -> Vec<Line> {
+        const INDENT: usize = 8;
+        let checks = &self.session.checks;
+        if checks.is_empty() {
+            let text = match self.doctor {
+                Some(page) if page.checking => "  Checking...",
+                Some(page) if !page.live => "  The recording has no checks.",
+                _ => "  The doctor did not run. Try it in another terminal: osu-perf doctor",
+            };
+            return vec![Line::plain(text)];
+        }
+        let columns = self.width.saturating_sub(INDENT);
+        let mut lines = Vec::new();
+        let mut section = "";
+        for check in checks {
+            if check.section != section {
+                if !lines.is_empty() {
+                    lines.push(Line::new());
+                }
+                section = &check.section;
+                lines.push(Line::styled(format!("  {section}"), BOLD));
+            }
+            let is_warning = check.status == "warn";
+            let status = match check.status.as_str() {
+                "ok" => color(Color::Good),
+                "info" => color(Color::Osu),
+                "warn" => color(Color::Warn),
+                _ => DIM,
+            };
+            let text = format!("{}: {}", check.name, check.detail);
+            for (i, text) in text::wrap(&text, columns).into_iter().enumerate() {
+                if i > 0 {
+                    lines.push(Line::plain(format!("{:INDENT$}{text}", "")));
+                    continue;
+                }
+                let line = Line::plain("  ").with(format!("{:<6}", check.status), status);
+                // A long name can be wrapped itself.
+                lines.push(match text.strip_prefix(check.name.as_str()) {
+                    Some(rest) => line.with(check.name.as_str(), BOLD).with(rest, PLAIN),
+                    None => line.with(text, PLAIN),
+                });
+            }
+            let (mark, style) = if is_warning {
+                ("💡 ", color(Color::Tip))
+            } else {
+                ("→ ", DIM)
+            };
+            let hint = text::wrap(&check.hint, columns.saturating_sub(text::width(mark)));
+            for (i, text) in hint.into_iter().enumerate() {
+                let mark = if i == 0 { mark } else { "" };
+                let mut line = Line::plain(format!("{:INDENT$}", ""));
+                line.push(mark, style);
+                line.pad_to(INDENT + if is_warning { 3 } else { 2 });
+                line.push(text, style);
+                lines.push(line);
+            }
         }
         lines
     }
@@ -1234,7 +1352,12 @@ impl View<'_> {
             match session.checks.iter().filter(warned).count() as u32 {
                 0 => items.push(("doctor", "no warnings".to_owned(), false)),
                 n => {
-                    let text = format!("{}, see osu-perf doctor", plural(n, "tip"));
+                    let see = if self.interactive {
+                        "press d"
+                    } else {
+                        "see osu-perf doctor"
+                    };
+                    let text = format!("{}, {see}", plural(n, "tip"));
                     items.push(("doctor", text, true));
                 }
             }
@@ -1256,13 +1379,13 @@ impl View<'_> {
 
     fn keys(&self) -> Line {
         let text = if self.session.summary.frames == 0 {
-            "  q quit"
+            "  d doctor   q quit"
         } else if self.zoomed {
-            "  ←→ frame   n next stutter   Esc back to the column   ? all keys   q quit"
+            "  ←→ frame   n next stutter   Esc back to the column   d doctor   ? all keys   q quit"
         } else if self.selection.is_some() {
-            "  ←→ column   ↑↓ frame in it   n next stutter   Enter single frames   Esc back to the whole session   ? all keys   q quit"
+            "  ←→ column   ↑↓ frame in it   n next stutter   Enter frames   Esc back to the whole session   d doctor   ? keys   q quit"
         } else {
-            "  ←→ pick a column   n next stutter   Enter single frames   ? all keys   q quit"
+            "  ←→ pick a column   n next stutter   Enter frames   d doctor   ? keys   q quit"
         };
         Line::styled(text, DIM)
     }
@@ -1460,6 +1583,10 @@ fn help() -> Vec<Line> {
         (
             "Esc",
             "go back: from single frames to the column, then to the whole session",
+        ),
+        (
+            "d",
+            "check the settings of the system and of osu!, as osu-perf doctor does",
         ),
         ("?", "these keys"),
         ("q", "quit; the panel stays in the terminal"),

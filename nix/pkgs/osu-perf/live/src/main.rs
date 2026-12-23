@@ -25,7 +25,7 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue, terminal};
 use session::{Frame, Session};
-use view::{Candles, Selection, View};
+use view::{Candles, DoctorPage, Selection, View};
 
 const USAGE: &str = "\
 usage: osu-perf doctor --live [FILE] [--record FILE] [--osu-log FILE] [--app APP_ID] [--print]
@@ -45,6 +45,8 @@ The output of `niri msg --json render-times` can also come through a pipe.";
 
 pub enum Event {
     Line(String),
+    /// The doctor is done.
+    Checked,
     /// niri or the recording ended.
     End,
     Key(KeyEvent),
@@ -161,6 +163,10 @@ fn run(args: Args) -> Result<(), String> {
         selection: None,
         zoomed: false,
         help: false,
+        doctor: None,
+        live,
+        checking: false,
+        check: false,
         size: (0, 0),
     };
     let mut state = Loop {
@@ -182,6 +188,7 @@ fn run(args: Args) -> Result<(), String> {
     app.session.finish();
     app.selection = None;
     app.help = false;
+    app.doctor = None;
     let (width, height) = if interactive {
         terminal::size().unwrap_or((160, 60))
     } else {
@@ -322,12 +329,19 @@ impl Loop {
                         return Ok(());
                     }
                     app.press(key.code);
+                    if std::mem::take(&mut app.check) {
+                        app.run_doctor(events);
+                    }
                     // While a key is held, only the last of the waiting presses needs to be drawn.
                     queued = received.try_recv().ok();
                     dirty = true;
                     now = !matches!(queued, Some(Event::Key(_)));
                 }
                 Ok(Event::Resize) => now = true,
+                Ok(Event::Checked) => {
+                    app.checking = false;
+                    now = app.doctor.is_some();
+                }
                 Err(RecvTimeoutError::Timeout) => now = dirty,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
@@ -359,6 +373,7 @@ impl Loop {
         if ended.is_some() || (focused && !was_focused) {
             app.selection = None;
             app.zoomed = false;
+            app.doctor = None;
         }
         if let Some(ended) = ended {
             app.last_latency.update(&ended, self.live);
@@ -366,7 +381,7 @@ impl Loop {
         }
         if self.live && !focused && !self.checked && app.session.summary.frames > 0 {
             self.checked = true;
-            sources::run_doctor(events.clone());
+            app.run_doctor(events);
         }
         true
     }
@@ -377,6 +392,14 @@ struct App {
     selection: Option<Selection>,
     zoomed: bool,
     help: bool,
+    /// The first line of the doctor's page, if it is open.
+    doctor: Option<usize>,
+    /// Whether the checks tell about now, unlike in a recording.
+    live: bool,
+    /// Whether the doctor runs.
+    checking: bool,
+    /// Whether it has to run again.
+    check: bool,
     last_latency: LastLatency,
     size: (usize, usize),
 }
@@ -388,6 +411,11 @@ impl App {
             selection: self.selection,
             zoomed: self.zoomed,
             help: self.help,
+            doctor: self.doctor.map(|first| DoctorPage {
+                first,
+                live: self.live,
+                checking: self.checking,
+            }),
             interactive,
             last_latency: self.last_latency.of(&self.session),
             width: self.size.0,
@@ -418,12 +446,49 @@ impl App {
         out.flush()
     }
 
+    fn run_doctor(&mut self, events: &mpsc::Sender<Event>) {
+        if !std::mem::replace(&mut self.checking, true) {
+            sources::run_doctor(events.clone());
+        }
+    }
+
+    /// Scrolls or closes the doctor's page.
+    fn press_in_doctor(&mut self, first: usize, key: KeyCode) {
+        let page = self.size.1.saturating_sub(view::DOCTOR_FRAME).max(1);
+        let last = self.view(true).doctor_lines().len().saturating_sub(page);
+        let first = match key {
+            KeyCode::Esc | KeyCode::Char('d') => {
+                self.doctor = None;
+                return;
+            }
+            KeyCode::Char('r') => {
+                self.check = self.live;
+                first
+            }
+            KeyCode::Up | KeyCode::Char('k') => first.min(last).saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => first + 1,
+            KeyCode::PageUp => first.min(last).saturating_sub(page),
+            KeyCode::PageDown | KeyCode::Char(' ') => first + page,
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            _ => first,
+        };
+        self.doctor = Some(first.min(last));
+    }
+
     fn press(&mut self, key: KeyCode) {
         if self.help {
             self.help = false;
             return;
         }
+        if let Some(first) = self.doctor {
+            return self.press_in_doctor(first, key);
+        }
         match key {
+            KeyCode::Char('d') => {
+                self.doctor = Some(0);
+                self.check = self.live;
+            }
             KeyCode::Char('?') => self.help = true,
             KeyCode::Left | KeyCode::Char('h') => self.step(-1),
             KeyCode::Right | KeyCode::Char('l') => self.step(1),

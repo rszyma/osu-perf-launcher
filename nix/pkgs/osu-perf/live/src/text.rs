@@ -148,6 +148,30 @@ pub fn width(text: &str) -> usize {
     text.chars().map(char_width).sum()
 }
 
+/// The lines of a text, broken at spaces to fit in `columns`. Longer words are cut.
+pub fn wrap(text: &str, columns: usize) -> Vec<String> {
+    let columns = columns.max(1);
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            if !line.is_empty() && width(&line) + 1 + width(word) > columns {
+                lines.push(std::mem::take(&mut line));
+            } else if !line.is_empty() {
+                line.push(' ');
+            }
+            for c in word.chars() {
+                if !line.is_empty() && width(&line) + char_width(c) > columns {
+                    lines.push(std::mem::take(&mut line));
+                }
+                line.push(c);
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
 fn char_width(c: char) -> usize {
     // The only wide character of the panel. App names can have others, but they are rare.
     if c == '💡' { 2 } else { 1 }
@@ -156,6 +180,14 @@ fn char_width(c: char) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wraps_at_spaces() {
+        assert_eq!(wrap("one two three", 8), ["one two", "three"]);
+        assert_eq!(wrap("one\ntwo", 80), ["one", "two"]);
+        assert_eq!(wrap("a /sys/devices b", 6), ["a", "/sys/d", "evices", "b"]);
+        assert!(wrap("", 8).is_empty());
+    }
 
     #[test]
     fn cuts_lines_at_the_width() {

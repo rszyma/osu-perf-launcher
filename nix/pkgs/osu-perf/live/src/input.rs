@@ -117,8 +117,12 @@ impl Clocks {
 /// A check of `osu-perf-doctor --json`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Check {
+    #[serde(default)]
+    pub section: String,
     pub status: String,
     pub name: String,
+    #[serde(default)]
+    pub detail: String,
     #[serde(default)]
     pub hint: String,
 }

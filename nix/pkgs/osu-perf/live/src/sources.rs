@@ -145,8 +145,10 @@ pub fn sample_clocks(focused: Arc<AtomicBool>, events: Sender<Event>) {
 }
 
 /// Runs the checks of the doctor. They take a while, so not while the game has the focus.
+/// `Event::Checked` comes after their result, also if there is none.
 pub fn run_doctor(events: Sender<Event>) {
     let Some(doctor) = std::env::var_os("OSU_PERF_DOCTOR") else {
+        let _ = events.send(Event::Checked);
         return;
     };
     thread::spawn(move || {
@@ -159,6 +161,7 @@ pub fn run_doctor(events: Sender<Event>) {
             let line = String::from_utf8_lossy(&output.stdout).trim().to_owned();
             let _ = events.send(Event::Line(line));
         }
+        let _ = events.send(Event::Checked);
     });
 }
 
