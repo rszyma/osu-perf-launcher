@@ -134,6 +134,8 @@ pub struct Frame {
     pub late: Option<Late>,
     /// Whether the game was in a map and had the focus. Always true if it does not tell.
     pub in_map: bool,
+    /// How long before `shown` niri was done, in microseconds. The GPU can finish after that.
+    left: u32,
     /// How long before `shown` each step started, in microseconds.
     starts: [u32; STEPS],
 }
@@ -170,6 +172,7 @@ impl Frame {
             missed: false,
             late: None,
             in_map: true,
+            left: niri.shown_us.saturating_sub(niri.queued_us) as u32,
             starts,
         }
     }
@@ -212,6 +215,20 @@ impl Histogram {
         self.0.values().sum()
     }
 
+    /// How much could go off all frames, in milliseconds, with at most `outliers` of them below the
+    /// lowest one now.
+    fn spare(&self, outliers: u32) -> f32 {
+        let Some(lowest) = self.0.keys().next() else {
+            return 0.;
+        };
+        let mut seen = 0;
+        let end = self.0.iter().find_map(|(bin, count)| {
+            seen += count;
+            (seen > outliers).then_some(*bin)
+        });
+        (end.unwrap_or(*lowest) - lowest) as f32 * BIN_US as f32 / 1000.
+    }
+
     /// The latency which this share of the frames does not exceed, in milliseconds.
     pub fn quantile(&self, share: f32) -> Option<f32> {
         let target = (self.count() as f32 * share).ceil().max(1.) as u32;
@@ -230,6 +247,8 @@ pub struct Spread {
     pub osu: Histogram,
     pub niri: Histogram,
     pub total: Histogram,
+    /// How long before the VBlank niri was done.
+    left: Histogram,
 }
 
 impl Spread {
@@ -240,6 +259,7 @@ impl Spread {
                 self.steps[i].add(start - end);
             }
         }
+        self.left.add(frame.left);
         self.niri.add(frame.starts[NIRI]);
         if frame.full {
             self.osu.add(frame.starts[0] - frame.starts[NIRI]);
@@ -438,6 +458,14 @@ impl Output {
 const SLEEP_SAMPLES: usize = 30;
 const MIN_ASLEEP: usize = 4;
 
+/// How much more time to suggest for niri after misses, in milliseconds.
+const MORE_TIME: f32 = 0.5;
+/// Less than this is not worth a suggestion.
+const LESS_TIME: f32 = 0.2;
+
+/// Their warnings have nothing to do with frames.
+const SOUND_CHECKS: [&str; 4] = ["Audio", "USB audio", "Sound", "Hit sounds"];
+
 const HIT_SOUNDS: [&str; 4] = ["hitnormal", "hitclap", "hitwhistle", "hitfinish"];
 /// In milliseconds. The ones of osu! are silent for up to 1.7 ms, and its hitnormals loud after 1.6 ms.
 const SILENT_SOUND: f32 = 3.;
@@ -502,6 +530,9 @@ pub struct Session {
     pub presses: Histogram,
     pub slowest_press: Option<f32>,
     made: (u64, u64),
+    /// The refreshes which niri missed in maps, and its count of them so far for each output.
+    niri_missed: u64,
+    last_niri_missed: HashMap<String, u64>,
     /// Frames which niri showed, but which are not in its output.
     pub missing: u64,
     /// The hit sounds which osu! played, and in ms how long each is silent and until it is loud.
@@ -574,6 +605,7 @@ impl Session {
         }
         let measured = [
             self.check_scanout(),
+            self.check_niri_time(),
             self.check_sound(),
             self.check_hit_sounds(),
         ];
@@ -607,6 +639,76 @@ impl Session {
         let bad = composited * 100 > frames;
         let hint = "something was over osu!, such as a notification, or osu! was not in fullscreen; the row \"composited\" of the chart shows when";
         Some(result("Compositor", bad, detail, hint))
+    }
+
+    /// The warnings about what can make frames late. With them, the time which niri needs says little
+    /// about the time it needs once they are fixed.
+    fn slow_settings(&self) -> Vec<String> {
+        let checks = self.checks.iter().cloned().chain(self.check_scanout());
+        let mut names: Vec<String> = checks
+            .filter(|check| check.status == "warn" && !SOUND_CHECKS.contains(&&check.name[..]))
+            .map(|check| check.name)
+            .collect();
+        if self.on_battery && !names.iter().any(|name| name == "Power") {
+            names.push("Power".to_owned());
+        }
+        if self.gpu_sleeps() {
+            names.push("GPU sleep".to_owned());
+        }
+        names
+    }
+
+    /// Whether niri starts early enough before the VBlank.
+    fn check_niri_time(&self) -> Option<Check> {
+        let budget = self.output.budget_us?;
+        if self.summary.frames == 0 || !self.last_niri_missed.contains_key(&self.output.name) {
+            return None;
+        }
+        let place = match self.outside.frames {
+            0 => "",
+            _ => " in maps",
+        };
+        let of = format!("{} refreshes{place}", thousands(self.summary.refreshes));
+        let detail = match self.niri_missed {
+            0 => format!("it missed none of {of}"),
+            missed => format!("it missed {missed} of {of}, although it had a frame"),
+        };
+        // More time costs latency in each frame, so a few misses are not worth it.
+        let minutes = self.summary.refreshes as f32 * self.output.refresh() / 60_000.;
+        let bad = self.niri_missed >= 3 && self.niri_missed as f32 > minutes;
+        let (option, now) = match (self.output.adaptive, self.output.vrr) {
+            (true, false) => ("max-render-time-headroom", self.output.headroom_us),
+            (true, true) => ("max-render-time-headroom-vrr", self.output.headroom_us),
+            (false, _) => ("max-render-time", budget),
+        };
+        let now = now as f32 / 1000.;
+        let more = now + MORE_TIME;
+        let first = self.slow_settings();
+        let mut hint = format!(
+            "to start {MORE_TIME} ms earlier, at the cost of as much latency, set {option} {more:.1} in the debug section of the niri config"
+        );
+        if !first.is_empty() {
+            hint = format!(
+                "this can come from the other warnings, so fix them first: {}",
+                first.join(", ")
+            );
+        }
+        let mut check = result("niri timing", bad, detail, &hint);
+
+        // Without a miss, the least time that was ever left is known to be enough. With VRR, a late
+        // frame delays the refresh, which is no miss.
+        let less = (self.spread.left.spare(minutes as u32) * 10. + 0.01).floor() / 10.;
+        let less = less.min(now);
+        let known = self.niri_missed == 0 && !self.output.vrr && minutes >= 2.;
+        if known && first.is_empty() && less >= LESS_TIME {
+            check.status = "info".to_owned();
+            check.detail += &format!(", so {less:.1} ms less time could be enough");
+            check.hint = format!(
+                "for that much less latency, try {option} {:.1} in the debug section of the niri config; this check warns if it is too low",
+                now - less
+            );
+        }
+        Some(check)
     }
 
     /// How the sound card played in maps, or outside of them if there was none.
@@ -781,6 +883,12 @@ impl Session {
                 // Without it, the frame shows nothing new of the game.
                 if let Some(ready) = frame.ready_us {
                     self.waiting.push_back((*frame, ready));
+                }
+            }
+            if let Some(missed) = output.missed {
+                let before = self.last_niri_missed.insert(name.clone(), missed);
+                if has_game && self.focused && self.is_in_map(any.monotonic_us) {
+                    self.niri_missed += missed.saturating_sub(before.unwrap_or(missed));
                 }
             }
             if has_game {
@@ -1443,6 +1551,26 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_time_which_was_never_needed() {
+        let mut left = Histogram::default();
+        assert_eq!(left.spare(2), 0.);
+        for (us, count) in [(700, 1), (900, 1), (1200, 1), (1650, 5000)] {
+            for _ in 0..count {
+                left.add(us);
+            }
+        }
+        let spare = |outliers| (left.spare(outliers) * 100.).round();
+        assert_eq!(
+            (spare(0), spare(1), spare(2), spare(3)),
+            (0., 20., 50., 95.)
+        );
+        // All frames are the same, so nothing is known about less time.
+        let mut same = Histogram::default();
+        (0..5000).for_each(|_| same.add(1650));
+        assert_eq!(same.spare(3), 0.);
+    }
+
+    #[test]
     fn measures_instead_of_tips() {
         let recording = Simulation::default().run(&story("smooth"));
         let results = |recording: &str| {
@@ -1466,6 +1594,42 @@ mod tests {
                 ("Display", "tip")
             ]
         );
+
+        // niri's count goes up by one in each of its lines.
+        let missing = |every: usize| {
+            let mut count = 0;
+            let lines = recording.lines().map(|line| {
+                count += usize::from(line.contains("\"headroom_us\""));
+                let missed = format!("\"missed\":{},\"headroom_us\"", 7 + count / every);
+                line.replace("\"headroom_us\"", &missed) + "\n"
+            });
+            results(&lines.collect::<String>())
+        };
+        let (name, status, detail) = &missing(usize::MAX)[1];
+        assert_eq!((&name[..], &status[..]), ("niri timing", "ok"));
+        assert!(detail.starts_with("it missed none"));
+        assert_eq!(missing(1)[1].1, "warn");
+
+        // The simulated doctor warns about the CPU clocks, which has to be fixed first.
+        let mut session = play(&recording);
+        session.niri_missed = 100;
+        let hint = |session: &Session| session.check_niri_time().unwrap().hint;
+        session
+            .last_niri_missed
+            .insert(session.output.name.clone(), 100);
+        assert!(hint(&session).ends_with("first: CPU clocks"));
+        session.checks[0].name = "USB audio".to_owned();
+        assert!(hint(&session).contains("max-render-time-headroom 1.3"));
+
+        // Two minutes with one frame which had less time left than the others.
+        session.niri_missed = 0;
+        session.summary.refreshes = 121_000_000 / u64::from(session.output.refresh_us);
+        session.spread.left = Histogram::default();
+        session.spread.left.add(700);
+        (0..5000).for_each(|_| session.spread.left.add(1200));
+        assert!(hint(&session).contains("max-render-time-headroom 0.3"));
+        session.on_battery = true;
+        assert_eq!(hint(&session), "");
 
         let late = recording.replace("\"start\":180000", "\"start\":12000000");
         let (_, status, detail) = &results(&late)[2];

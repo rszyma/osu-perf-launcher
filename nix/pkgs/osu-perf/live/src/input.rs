@@ -27,6 +27,8 @@ pub struct NiriOutput {
     pub vrr_fixed: bool,
     pub budget_us: Option<u64>,
     pub headroom_us: u64,
+    /// How many refreshes niri missed since it started, although it had a frame for them.
+    pub missed: Option<u64>,
     pub recent_frames: Vec<NiriFrame>,
     pub content_commits: u64,
     pub focused_window: Option<Window>,
