@@ -69,6 +69,8 @@ pub struct OsuLine {
     /// The first one is what the game did when the line started.
     #[serde(default)]
     pub states: Vec<GameState>,
+    #[serde(default)]
+    pub sounds: Vec<Sound>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -86,6 +88,16 @@ pub struct LateFrame {
 }
 
 /// What the game does, since a time.
+/// A sample which osu! played for the first time. Both are durations.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Sound {
+    pub name: String,
+    /// How long it is silent at its start.
+    pub silence: u64,
+    /// How long until it is loud.
+    pub start: u64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct GameState {
     pub since: u64,

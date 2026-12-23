@@ -275,7 +275,7 @@ impl View<'_> {
     }
 
     fn doctor_page(&self, page: DoctorPage) -> Vec<Line> {
-        let checks = &self.session.checks;
+        let checks = self.session.results();
         let mut title = Line::styled("  Doctor", BOLD);
         let state = match (page.live, page.checking) {
             (true, true) => "   checking...",
@@ -318,7 +318,7 @@ impl View<'_> {
     /// The checks as `osu-perf doctor` prints them, but wrapped at the width.
     pub fn doctor_lines(&self) -> Vec<Line> {
         const INDENT: usize = 8;
-        let checks = &self.session.checks;
+        let checks = self.session.results();
         if checks.is_empty() {
             let text = match self.doctor {
                 Some(page) if page.checking => "  Checking...",
@@ -330,7 +330,7 @@ impl View<'_> {
         let columns = self.width.saturating_sub(INDENT);
         let mut lines = Vec::new();
         let mut section = "";
-        for check in checks {
+        for check in &checks {
             if check.section != section {
                 if !lines.is_empty() {
                     lines.push(Line::new());
@@ -1510,9 +1510,10 @@ impl View<'_> {
             };
             items.push(("heat", text, is_hot));
         }
-        if !session.checks.is_empty() {
+        let checks = session.results();
+        if !checks.is_empty() {
             let warned = |check: &&Check| check.status == "warn" && !check.hint.is_empty();
-            match session.checks.iter().filter(warned).count() as u32 {
+            match checks.iter().filter(warned).count() as u32 {
                 0 => items.push(("doctor", "no warnings".to_owned(), false)),
                 n => {
                     let see = if self.interactive {
@@ -1739,7 +1740,7 @@ pub fn plural(count: u32, thing: &str) -> String {
     }
 }
 
-fn thousands(number: u64) -> String {
+pub fn thousands(number: u64) -> String {
     let digits = number.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {

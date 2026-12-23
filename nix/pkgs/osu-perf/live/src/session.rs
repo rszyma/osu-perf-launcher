@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use crate::input::{Check, Clocks, Input, LateFrame, NiriFrame, NiriOutput, OsuFrame, OsuLine};
+use crate::view::{plural, thousands};
 
 /// The steps of a frame, from the start of its update to the screen.
 pub const STEPS: usize = 7;
@@ -399,6 +400,11 @@ impl Output {
 const SLEEP_SAMPLES: usize = 30;
 const MIN_ASLEEP: usize = 4;
 
+const HIT_SOUNDS: [&str; 4] = ["hitnormal", "hitclap", "hitwhistle", "hitfinish"];
+/// In milliseconds. The ones of osu! are silent for up to 1.7 ms, and its hitnormals loud after 1.6 ms.
+const SILENT_SOUND: f32 = 3.;
+const SLOW_SOUND: f32 = 4.;
+
 #[derive(Debug, Default)]
 pub struct Session {
     /// The app to follow instead of osu!.
@@ -460,6 +466,9 @@ pub struct Session {
     made: (u64, u64),
     /// Frames which niri showed, but which are not in its output.
     pub missing: u64,
+    /// The hit sounds which osu! played, and in ms how long each is silent and until it is loud.
+    pub hit_sounds: BTreeMap<String, (f32, f32)>,
+    /// What the doctor found. `results` also has what the panel measured.
     pub checks: Vec<Check>,
     /// Whether niri sends the frames at all.
     pub niri_too_old: bool,
@@ -527,6 +536,70 @@ impl Session {
         self.checks.iter().find(|check| check.name == name)
     }
 
+    /// The checks of the doctor, with what the panel measured instead of the tips to check it by hand.
+    pub fn results(&self) -> Vec<Check> {
+        let mut results = self.checks.clone();
+        if results.is_empty() {
+            return results;
+        }
+        let measured = [self.check_scanout(), self.check_hit_sounds()];
+        let measured: Vec<Check> = measured.into_iter().flatten().collect();
+        results.retain(|check| {
+            check.status != "tip" || measured.iter().all(|result| result.name != check.name)
+        });
+        let tips = results.iter().position(|check| check.status == "tip");
+        let at = tips.unwrap_or(results.len());
+        results.splice(at..at, measured);
+        results
+    }
+
+    fn check_scanout(&self) -> Option<Check> {
+        let (summary, place) = match (self.summary.frames, self.outside.frames) {
+            (0, 0) => return None,
+            (0, _) => (&self.outside, " outside of maps"),
+            (_, 0) => (&self.summary, ""),
+            _ => (&self.summary, " in maps"),
+        };
+        let (frames, composited) = (summary.frames, summary.composited);
+        let of = format!("{}{place}", plural(frames, "frame"));
+        let detail = match composited {
+            0 => format!("direct scanout for all {of}"),
+            _ => format!(
+                "niri drew {} of {of} itself, the others were direct scanout",
+                thousands(composited.into())
+            ),
+        };
+        // A few are normal while the window opens or the focus changes.
+        let bad = composited * 100 > frames;
+        let hint = "something was over osu!, such as a notification, or osu! was not in fullscreen; the row \"composited\" of the chart shows when";
+        Some(result("Compositor", bad, detail, hint))
+    }
+
+    fn check_hit_sounds(&self) -> Option<Check> {
+        if self.hit_sounds.is_empty() {
+            return None;
+        }
+        // Whistles and finishes get loud slowly on purpose. They come on top of a hitnormal.
+        let late: Vec<String> = self
+            .hit_sounds
+            .iter()
+            .filter(|(name, (silence, start))| {
+                *silence >= SILENT_SOUND || name.contains("hitnormal") && *start >= SLOW_SOUND
+            })
+            .map(|(name, (silence, start))| {
+                format!("{name}: silent for {silence:.1} ms, loud after {start:.1} ms")
+            })
+            .collect();
+        let count = plural(self.hit_sounds.len() as u32, "hit sound");
+        let detail = if late.is_empty() {
+            format!("the {count} which you heard start at once")
+        } else {
+            format!("{} of {count} start late\n{}", late.len(), late.join("\n"))
+        };
+        let hint = "cut the start of these samples in an audio editor, or use another skin; they can also come from the map";
+        Some(result("Hit sounds", !late.is_empty(), detail, hint))
+    }
+
     pub fn latest_clocks(&self) -> Option<&Clocks> {
         self.clocks.back()
     }
@@ -540,7 +613,10 @@ impl Session {
         match input {
             Input::Niri(outputs) => self.add_niri(&outputs),
             // So there will be frames, for which the first seconds have to wait.
-            Input::OsuHeader => self.osu_until = self.osu_until.max(1),
+            Input::OsuHeader => {
+                self.osu_until = self.osu_until.max(1);
+                self.hit_sounds.clear();
+            }
             Input::Osu(line) => self.add_osu(line),
             Input::Clocks(clocks) => {
                 if self.focused {
@@ -686,6 +762,7 @@ impl Session {
                 last_numbers: std::mem::take(&mut old.last_numbers),
                 commits: old.commits,
                 clocks: std::mem::take(&mut old.clocks),
+                hit_sounds: std::mem::take(&mut old.hit_sounds),
                 checks: std::mem::take(&mut old.checks),
                 ended: Some(Box::new(old)),
                 ..Self::default()
@@ -722,6 +799,14 @@ impl Session {
         for frame in line.frames {
             if let Some(shown) = frame.shown {
                 self.osu_frames.insert(shown / 1000, frame);
+            }
+        }
+        for sound in line.sounds {
+            let name = sound.name.rsplit('/').next().unwrap_or_default();
+            if HIT_SOUNDS.iter().any(|hit| name.contains(hit)) {
+                let ms = |ns: u64| ns as f32 / 1e6;
+                let onset = (ms(sound.silence), ms(sound.start));
+                self.hit_sounds.insert(name.to_owned(), onset);
             }
         }
         for press in line.presses {
@@ -1064,6 +1149,16 @@ impl Session {
     }
 }
 
+fn result(name: &str, bad: bool, detail: String, hint: &str) -> Check {
+    Check {
+        section: "Measured while you played".to_owned(),
+        status: if bad { "warn" } else { "ok" }.to_owned(),
+        name: name.to_owned(),
+        detail,
+        hint: if bad { hint } else { "" }.to_owned(),
+    }
+}
+
 fn is_osu(app: &str) -> bool {
     let app = app.to_ascii_lowercase();
     app.starts_with("osu!") || app == "osu" || app.starts_with("sh.ppy.osu")
@@ -1273,6 +1368,46 @@ mod tests {
         assert_eq!(session.outside_seconds.len(), 6);
         assert!(session.outside.frames > 900);
         assert_eq!(session.presses.count(), 0);
+    }
+
+    #[test]
+    fn measures_instead_of_tips() {
+        let recording = Simulation::default().run(&story("smooth"));
+        let results = |recording: &str| {
+            let results = play(recording).results().into_iter();
+            let results = results.filter(|check| check.section != "System");
+            results
+                .map(|check| (check.name, check.status, check.detail))
+                .collect::<Vec<_>>()
+        };
+        let good = results(&recording);
+        let statuses: Vec<_> = good
+            .iter()
+            .map(|(name, status, _)| (&name[..], &status[..]))
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                ("Compositor", "ok"),
+                ("Hit sounds", "ok"),
+                ("Display", "tip")
+            ]
+        );
+
+        let late = recording.replace("\"start\":180000", "\"start\":12000000");
+        let (_, status, detail) = &results(&late)[1];
+        assert_eq!(status, "warn");
+        assert!(detail.contains("soft-hitnormal") && !detail.contains("soft-hitwhistle"));
+
+        let composited = recording.replace("\"direct_scanout\":true", "\"direct_scanout\":false");
+        assert_eq!(results(&composited)[0].1, "warn");
+
+        // osu! does not measure them without its log.
+        let simulation = Simulation {
+            log: false,
+            ..Simulation::default()
+        };
+        assert_eq!(results(&simulation.run(&story("smooth")))[1].1, "tip");
     }
 
     #[test]

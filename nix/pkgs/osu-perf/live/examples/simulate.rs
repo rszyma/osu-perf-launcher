@@ -225,9 +225,15 @@ impl Simulation {
                 };
                 let made = in_second * if missed { 1 } else { 2 };
                 let discarded = u32::from(missed);
+                // In nanoseconds, like the times.
+                let sounds = if i == 0 {
+                    "{\"name\":\"Gameplay/soft-hitnormal\",\"silence\":0,\"start\":180000},{\"name\":\"Gameplay/soft-hitwhistle\",\"silence\":900000,\"start\":9500000}"
+                } else {
+                    ""
+                };
                 let _ = writeln!(
                     out,
-                    "{{\"time\":{},\"made\":{made},\"discarded\":{discarded},\"dropped\":0,\"frames\":[{}],\"late\":[{late}],\"presses\":[{}],\"states\":[{{\"since\":{},\"state\":\"{state}\"}}]}}",
+                    "{{\"time\":{},\"made\":{made},\"discarded\":{discarded},\"dropped\":0,\"frames\":[{}],\"late\":[{late}],\"presses\":[{}],\"states\":[{{\"since\":{},\"state\":\"{state}\"}}],\"sounds\":[{sounds}]}}",
                     (end + 300_000) * 1000,
                     osu.trim_end_matches(','),
                     presses.trim_end_matches(','),
@@ -235,7 +241,7 @@ impl Simulation {
                 );
             }
         }
-        out.push_str("[{\"section\":\"System\",\"status\":\"warn\",\"name\":\"CPU clocks\",\"detail\":\"\",\"hint\":\"while osu runs: echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor\"},{\"section\":\"System\",\"status\":\"info\",\"name\":\"GPU clocks\",\"detail\":\"\",\"hint\":\"while osu runs: echo high | sudo tee /sys/class/drm/card1/device/power_dpm_force_performance_level\"}]\n");
+        out.push_str("[{\"section\":\"System\",\"status\":\"warn\",\"name\":\"CPU clocks\",\"detail\":\"\",\"hint\":\"while osu runs: echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor\"},{\"section\":\"System\",\"status\":\"info\",\"name\":\"GPU clocks\",\"detail\":\"\",\"hint\":\"while osu runs: echo high | sudo tee /sys/class/drm/card1/device/power_dpm_force_performance_level\"},{\"section\":\"Not checked here\",\"status\":\"tip\",\"name\":\"Compositor\",\"detail\":\"\",\"hint\":\"\"},{\"section\":\"Not checked here\",\"status\":\"tip\",\"name\":\"Hit sounds\",\"detail\":\"\",\"hint\":\"\"},{\"section\":\"Not checked here\",\"status\":\"tip\",\"name\":\"Display\",\"detail\":\"\",\"hint\":\"\"}]\n");
         out
     }
 }

@@ -251,6 +251,9 @@ else
     "threads with a real-time policy get no slack"
 fi
 
+# Without osu, it is right to clock down, and Gamemode only changes it while osu runs.
+if [ -n "$pid" ]; then clocks_down=warn later=""; else clocks_down=info later=". Check again while osu runs: Gamemode can change it"; fi
+
 drivers=""
 if [ -d /sys/devices/system/cpu/cpufreq ]; then
   # Not every driver has every file.
@@ -266,8 +269,10 @@ if [ -d /sys/devices/system/cpu/cpufreq ]; then
     report warn "CPU clocks" "$detail: the CPU clocks up slowly, so short bursts of work take longer" "$hint"
   elif [ "$governors" = performance ]; then
     report ok "CPU clocks" "$detail"
+  elif [[ $drivers == intel_pstate || $drivers == amd-pstate-epp ]]; then
+    report info "CPU clocks" "$detail: the CPU picks its clock itself" "$hint"
   elif [ -n "$governors" ]; then
-    report info "CPU clocks" "$detail: the CPU clocks down while idle and up under load" "$hint"
+    report "$clocks_down" "CPU clocks" "$detail: the CPU clocks down while idle and up under load$later" "$hint"
   fi
 fi
 
@@ -279,8 +284,8 @@ for file in /sys/class/drm/card*/device/power_dpm_force_performance_level; do
   card="${file#/sys/class/drm/}" card="${card%%/*}"
   level="$(read_file "$file")"
   if [ "$level" = auto ]; then
-    report info "GPU clocks" "$card: auto. With frame pacing the GPU idles between frames and can clock down,
-so each frame takes longer on it" "while osu runs: echo high | sudo tee $file
+    report "$clocks_down" "GPU clocks" "$card: auto. With frame pacing the GPU idles between frames and can clock down,
+so each frame takes longer on it$later" "while osu runs: echo high | sudo tee $file
 afterwards: echo auto | sudo tee $file"
   else
     report ok "GPU clocks" "$card: $level"
@@ -571,11 +576,11 @@ fi
 not_checked() {
   section "Not checked here"
   report tip Compositor "whether osu is shown directly (direct scanout), without the compositor drawing it first" \
-    "niri: run \`niri msg action toggle-debug-tint\` while osu plays in fullscreen: it should not turn green"
+    "\`osu-perf doctor --live\` counts it for each frame on niri"
   report tip "Keyboard, keypad, mouse" "their own settings: polling rate, and the actuation point of analog keys" \
     "set them in the device's own app; a shallow actuation point sends the press before the key bottoms out"
   report tip "Hit sounds" "silence or a slow start at the beginning of the skin's samples sounds late" \
-    "open the samples in an audio editor: the sound should start at once"
+    "\`osu-perf doctor --live\` measures the ones which you hear (with Frame log on)"
   report tip "After the sound card" "wired headphones add nothing; speakers with built-in processing a few ms; Bluetooth tens of ms"
   report tip Display "response time and overdrive" "set them in the monitor's menu"
   report tip "The whole chain" "from key press to sound, the real delay" \
