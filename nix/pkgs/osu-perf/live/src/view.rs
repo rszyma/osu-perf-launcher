@@ -72,8 +72,11 @@ pub struct View<'a> {
 #[derive(Default)]
 pub struct Candle {
     pub first: u64,
+    /// Whether it has no frame of a map, only what came before or after.
+    pub outside: bool,
     latency: Histogram,
     frames: u32,
+    composited: u32,
     stutters: u32,
     longest_stay: u16,
     only_after_break: bool,
@@ -92,27 +95,36 @@ impl Candles {
         const SECONDS: [u64; 16] = [
             1, 2, 3, 5, 10, 15, 20, 30, 60, 120, 180, 300, 600, 900, 1800, 3600,
         ];
-        let (Some(first), Some(last)) = (session.seconds.first(), session.seconds.last()) else {
+        let Some((first, last)) = session.span() else {
             return Self {
                 list: Vec::new(),
                 seconds: 1,
             };
         };
-        let span = last.time - first.time + 1;
+        let span = last - first + 1;
         let fits = |seconds: &u64| span.div_ceil(*seconds) <= columns as u64;
         let seconds = SECONDS.into_iter().find(fits);
         let seconds = seconds.unwrap_or(span.div_ceil(columns as u64));
 
         let mut list: Vec<Candle> = (0..span.div_ceil(seconds))
             .map(|i| Candle {
-                first: first.time + i * seconds,
+                first: first + i * seconds,
+                outside: true,
                 only_after_break: true,
                 ..Candle::default()
             })
             .collect();
         let full = session.full();
         for second in &session.seconds {
-            list[((second.time - first.time) / seconds) as usize].add(second, full);
+            let candle = &mut list[((second.time - first) / seconds) as usize];
+            candle.outside = false;
+            candle.add(second, full);
+        }
+        for second in &session.outside_seconds {
+            let candle = &mut list[((second.time - first) / seconds) as usize];
+            if candle.outside {
+                candle.add(second, full);
+            }
         }
         Self { list, seconds }
     }
@@ -127,6 +139,23 @@ impl Candles {
     pub fn is_empty(&self, column: usize) -> bool {
         self.list[column].frames == 0
     }
+
+    /// The frames of a column which it counts, and the one shown at `selected`.
+    pub fn frames(&self, session: &Session, column: usize, selected: Option<u64>) -> Vec<Frame> {
+        let candle = &self.list[column];
+        let mut frames = frames_of(session, candle.first, self.seconds);
+        frames.retain(|f| f.in_map != candle.outside || Some(f.shown) == selected);
+        frames
+    }
+
+    /// The same frames, the slowest first.
+    pub fn ranked_frames(&self, session: &Session, column: usize, selected: u64) -> Vec<Frame> {
+        let full = session.full();
+        let mut frames = self.frames(session, column, Some(selected));
+        frames.retain(|frame| frame.full == full || frame.shown == selected);
+        frames.sort_by_key(|frame| std::cmp::Reverse((frame.latency_us(full), frame.shown)));
+        frames
+    }
 }
 
 impl Candle {
@@ -138,6 +167,7 @@ impl Candle {
         };
         self.latency.merge(latency);
         self.frames += second.ready_latency.count();
+        self.composited += second.composited;
         self.stutters += second.stutters;
         self.longest_stay = self.longest_stay.max(second.longest_stay);
         self.only_after_break &= second.only_after_break;
@@ -354,9 +384,9 @@ impl View<'_> {
             Some(app) => app,
         };
         let mut line = Line::plain(app);
-        if let (Some(first), Some(last)) = (session.seconds.first(), session.seconds.last()) {
-            let from = self.clock(first.time * 1_000_000);
-            let to = self.clock((last.time + 1) * 1_000_000);
+        if let Some((first, last)) = session.span() {
+            let from = self.clock(first * 1_000_000);
+            let to = self.clock((last + 1) * 1_000_000);
             line.push(format!("   {from} to {to}"), PLAIN);
             let vrr = if output.vrr { "VRR" } else { "no VRR" };
             let hz = 1000. / output.refresh();
@@ -538,7 +568,14 @@ impl View<'_> {
         } else {
             "  Latency, from when a frame is ready to the screen"
         };
-        let mut lines = vec![Line::styled(from, BOLD)];
+        let mut title = Line::styled(from, BOLD);
+        if candles.list.iter().any(|c| c.outside && c.frames > 0) {
+            title.push(
+                "   gray: menus, loading, pauses, other windows; not counted",
+                DIM,
+            );
+        }
+        let mut lines = vec![title];
         let seconds = plural(candles.seconds as u32, "second");
         let frames = candles.list.iter().map(|candle| candle.frames).max();
         let frames = thousands(frames.unwrap_or(0).into());
@@ -567,7 +604,7 @@ impl View<'_> {
         }
         let top = 2. * refresh * refreshes as f32;
         let columns: Vec<_> = candles.list.iter().map(|c| c.cells(top)).collect();
-        let colors: Vec<_> = candles.list.iter().map(|c| c.stutter_style()).collect();
+        let colors: Vec<_> = candles.list.iter().map(|c| c.bar_style()).collect();
         for row in (0..ROWS).rev() {
             let mut line = axis(row, top);
             for (i, (cells, style)) in columns.iter().zip(&colors).enumerate() {
@@ -600,6 +637,7 @@ impl View<'_> {
                 } else {
                     cell(candle)
                 };
+                let style = if candle.outside { DIM } else { style };
                 line.push(cell, style);
             }
             if LEFT + candles.list.len() + LABELS <= self.width {
@@ -634,6 +672,17 @@ impl View<'_> {
             let style = if candle.only_after_break { DIM } else { PLAIN };
             (letter.unwrap_or(' '), style)
         }));
+        lines.push(strip(
+            "composited",
+            "how many frames niri drew itself, · is all direct scanout",
+            &|candle| match candle.composited {
+                0 => ('·', DIM),
+                frames => (
+                    bar((frames * 8 / candle.frames) as usize),
+                    color(Color::Warn),
+                ),
+            },
+        ));
         if candles.list.iter().any(|candle| candle.load.is_some()) {
             lines.push(strip(
                 "osu! load",
@@ -686,7 +735,7 @@ impl View<'_> {
         let selected = self.selection.and_then(|s| candles.column(s.second));
         let summary = if let Some(column) = selected {
             let candle = &candles.list[column];
-            of_candle = self.summary_of(candle.first, candles.seconds);
+            of_candle = self.summary_of(candles, column);
             let text = format!(
                 "{} combined, {}",
                 plural(candle.frames, "frame"),
@@ -695,7 +744,11 @@ impl View<'_> {
                     n => format!("{n} came late"),
                 }
             );
-            lines.push(Line::styled("  This column", BOLD).with(format!("   {text}"), PLAIN));
+            let mut line = Line::styled("  This column", BOLD).with(format!("   {text}"), PLAIN);
+            if candle.outside {
+                line.push(", outside of maps: not counted", DIM);
+            }
+            lines.push(line);
             &of_candle
         } else {
             let summary = &self.session.summary;
@@ -762,9 +815,9 @@ impl View<'_> {
     }
 
     /// The stutter in some seconds. The stutter after a break counts here.
-    fn summary_of(&self, first: u64, seconds: u64) -> Summary {
+    fn summary_of(&self, candles: &Candles, column: usize) -> Summary {
         let mut summary = Summary::default();
-        for mut frame in frames_of(self.session, first, seconds) {
+        for mut frame in candles.frames(self.session, column, None) {
             frame.after_break = false;
             summary.add(&frame);
         }
@@ -832,7 +885,12 @@ impl View<'_> {
             Cause::Display => {
                 let frames = plural(summary.count, "frame");
                 let text = format!("{frames} shown late although niri was in time");
-                (text, Some(WATCH_TIP.to_owned()))
+                let tip = if self.interactive {
+                    format!("press d to check the settings · {WATCH_TIP}")
+                } else {
+                    WATCH_TIP.to_owned()
+                };
+                (text, Some(tip))
             }
             Cause::Missed => {
                 let frames = plural(summary.count, "frame");
@@ -973,6 +1031,9 @@ impl View<'_> {
                 if frame.lost > 0 {
                     text.push_str(", after a stutter");
                 }
+                if !frame.in_map {
+                    text.push_str(", outside of maps");
+                }
                 text
             }
             None => format!("the slowest, at {}", self.clock_millis(frame.shown)),
@@ -1081,9 +1142,10 @@ impl View<'_> {
             return None;
         }
         let candles = Candles::new(self.session, candle_columns(self.width));
-        let candle = &candles.list[candles.column(selection.second)?];
+        let column = candles.column(selection.second)?;
+        let candle = &candles.list[column];
         let shown = selection.frame.shown;
-        let frames = ranked_frames(self.session, candle.first, candles.seconds, shown);
+        let frames = candles.ranked_frames(self.session, column, shown);
         let index = frames.iter().position(|frame| frame.shown == shown)?;
         let rank = match index {
             0 => "slowest".to_owned(),
@@ -1121,12 +1183,15 @@ impl View<'_> {
         let steps = frame.steps();
         let slow = |i: usize| steps[i] - typical[i] > refresh * 0.05;
         let second = frame.shown / 1_000_000;
-        let clocks = self
-            .session
-            .seconds
+        let seconds = if frame.in_map {
+            &self.session.seconds
+        } else {
+            &self.session.outside_seconds
+        };
+        let clocks = seconds
             .binary_search_by_key(&second, |second| second.time)
             .ok()
-            .and_then(|i| self.session.seconds[i].clocks.as_ref());
+            .and_then(|i| seconds[i].clocks.as_ref());
         // Measured in this second, and lower than in the others.
         let slow_clock = |clock: fn(&Second) -> Option<u32>, now: Option<u32>| {
             let all: Vec<u32> = self.session.seconds.iter().filter_map(clock).collect();
@@ -1252,6 +1317,9 @@ impl View<'_> {
                 if let Some(frame) = frame.filter(|frame| frame.lost > 0) {
                     style = color(stay_color(frame.stay));
                 }
+                if frame.is_some_and(|frame| !frame.in_map) {
+                    style = DIM;
+                }
                 style.bold = i == center;
                 line.push(cell, style);
             }
@@ -1292,6 +1360,19 @@ impl View<'_> {
             }
         }
         let label = "  · no new frame of the game";
+        if line.width() + label.len() <= self.width {
+            line.push(label, DIM);
+        }
+        lines.push(line);
+        let mut line = Line::plain(format!("{:>12} │", "composited"));
+        for frame in &cells {
+            match frame {
+                Some(frame) if !frame.direct_scanout => line.push("█", color(Color::Warn)),
+                Some(_) => line.push("·", DIM),
+                None => line.push(" ", PLAIN),
+            }
+        }
+        let label = "  · direct scanout";
         if line.width() + label.len() <= self.width {
             line.push(label, DIM);
         }
@@ -1365,9 +1446,13 @@ impl View<'_> {
             Some(us) => format!("starts {:.2} ms before the VBlank", us as f32 / 1000.),
             None => "starts right after the VBlank".to_owned(),
         };
+        let scanout = match session.summary.composited {
+            0 => "all frames direct scanout".to_owned(),
+            drawn => format!("{} composited", plural(drawn, "frame")),
+        };
         items.push((
             "niri",
-            format!("{mode}, headroom {headroom:.2} ms, {start}"),
+            format!("{mode}, headroom {headroom:.2} ms, {start}, {scanout}"),
             false,
         ));
         let now = session.latest_clocks();
@@ -1540,6 +1625,15 @@ impl Candle {
         cells
     }
 
+    /// Gray only means that it is outside of maps.
+    fn bar_style(&self) -> Style {
+        match self.stutter_style() {
+            _ if self.outside => DIM,
+            DIM => PLAIN,
+            style => style,
+        }
+    }
+
     fn stutter_style(&self) -> Style {
         match self.longest_stay {
             0 => PLAIN,
@@ -1551,10 +1645,10 @@ impl Candle {
 
 /// Whether the session still has each frame since this second.
 fn keeps_all(session: &Session, first: u64) -> bool {
-    let (Some(oldest), Some(start)) = (session.frames.front(), session.seconds.first()) else {
+    let (Some(oldest), Some((start, _))) = (session.frames.front(), session.span()) else {
         return false;
     };
-    oldest.shown / 1_000_000 <= first.max(start.time)
+    oldest.shown / 1_000_000 <= first.max(start)
 }
 
 /// All frames of these seconds, or the ones which were kept.
@@ -1565,10 +1659,10 @@ pub fn frames_of(session: &Session, first: u64, seconds: u64) -> Vec<Frame> {
         let frames = session.frames.range(start..);
         return frames.take_while(|f| f.shown < to).copied().collect();
     }
-    let start = session.seconds.partition_point(|s| s.time < first);
-    let mut frames: Vec<Frame> = session.seconds[start..]
-        .iter()
-        .take_while(|second| second.time < first + seconds)
+    let mut frames: Vec<Frame> = [&session.seconds, &session.outside_seconds]
+        .into_iter()
+        .flat_map(|list| &list[list.partition_point(|s| s.time < first)..])
+        .filter(|second| second.time < first + seconds)
         .flat_map(|second| second.notable.iter().chain(&second.slowest))
         .copied()
         .collect();
@@ -1587,15 +1681,6 @@ fn ordinal(n: u64) -> String {
         _ => "th",
     };
     format!("{}{suffix}", thousands(n))
-}
-
-/// The frames of these seconds, the slowest first. The one shown at `selected` is never left out.
-pub fn ranked_frames(session: &Session, first: u64, seconds: u64, selected: u64) -> Vec<Frame> {
-    let full = session.full();
-    let mut frames = frames_of(session, first, seconds);
-    frames.retain(|frame| frame.full == full || frame.shown == selected);
-    frames.sort_by_key(|frame| std::cmp::Reverse((frame.latency_us(full), frame.shown)));
-    frames
 }
 
 /// Chips clock down near their limit, which is about 95 to 105 °C.

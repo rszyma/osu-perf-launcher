@@ -9,6 +9,9 @@ pub enum Second {
     Good,
     /// Another window has the focus.
     Away,
+    /// Another window has the focus, but the game is still on the screen, in a map with autoplay. It
+    /// draws fewer frames and does not log them.
+    Unfocused,
     SlowGpu,
     SlowCpu,
     Freeze,
@@ -99,7 +102,8 @@ impl Simulation {
                     }
                     continue;
                 }
-                if self.half_rate && in_second % 2 == 0 {
+                let unfocused = *second == Second::Unfocused;
+                if (self.half_rate || unfocused) && in_second % 2 == 0 {
                     continue;
                 }
                 let freezes = matches!(second, Second::Freeze | Second::Menu);
@@ -166,6 +170,9 @@ impl Simulation {
                     vblank = shown;
                 }
                 frame(&mut niri, &mut number, 1, Some(ready), start, queued, shown);
+                if unfocused {
+                    continue;
+                }
                 let _ = write!(
                     osu,
                     "{{\"update\":{},\"update_end\":{},\"draw\":{},\"swap\":{},\"gpu\":{},\"shown\":{},\"primary\":true}},",
@@ -188,7 +195,8 @@ impl Simulation {
             }
 
             let away = *second == Second::Away;
-            let (window, app) = if away { (2, "foot") } else { (1, self.app) };
+            let focused = !away && *second != Second::Unfocused;
+            let (window, app) = if focused { (1, self.app) } else { (2, "foot") };
             let _ = writeln!(
                 out,
                 "{{\"HDMI-A-2\":{{\"adaptive\":true,\"refresh_interval_us\":{refresh},\"vrr\":false,\"vrr_fixed\":false,\"budget_us\":{BUDGET},\"headroom_us\":800,\"recent_frames\":[{}],\"content_commits\":{commits},\"focused_window\":{{\"id\":{window},\"app_id\":\"{app}\"}},\"monotonic_us\":{end},\"unix_us\":{}}}}}",
@@ -242,10 +250,12 @@ fn frame(
     shown: u64,
 ) {
     *number += 1;
+    // A long render draws the screen, instead of only passing on the buffer.
+    let direct = queued < started + 1000;
     let ready = ready.map_or("null".to_owned(), |ready| ready.to_string());
     let _ = write!(
         out,
-        "{{\"number\":{number},\"window_id\":{window},\"ready_us\":{ready},\"started_us\":{started},\"queued_us\":{queued},\"shown_us\":{shown},\"delayed\":true,\"direct_scanout\":true}},"
+        "{{\"number\":{number},\"window_id\":{window},\"ready_us\":{ready},\"started_us\":{started},\"queued_us\":{queued},\"shown_us\":{shown},\"delayed\":true,\"direct_scanout\":{direct}}},"
     );
 }
 
@@ -266,6 +276,7 @@ pub fn story(name: &str) -> Vec<Second> {
             vec![Menu; 3],
         ]
         .concat(),
+        "autoplay" => [good(20), vec![Unfocused; 10], good(20)].concat(),
         "freeze" => [good(20), vec![Freeze], good(20)].concat(),
         _ => [
             good(40),

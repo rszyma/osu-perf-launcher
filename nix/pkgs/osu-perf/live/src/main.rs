@@ -529,13 +529,16 @@ impl App {
         let selected = self.selection.and_then(|s| candles.column(s.second));
         let mut column = match selected {
             Some(column) => column.checked_add_signed(by),
-            None => Some(candles.list.len() - 1),
+            // After a map, the game is in a menu.
+            None => {
+                let in_map = candles.list.iter().rposition(|candle| !candle.outside);
+                in_map.or(Some(candles.list.len() - 1))
+            }
         };
         // Breaks have nothing to look at.
         while let Some(i) = column.filter(|i| *i < candles.list.len()) {
             if !candles.is_empty(i) {
-                let first = candles.list[i].first;
-                let frames = view::frames_of(&self.session, first, candles.seconds);
+                let frames = candles.frames(&self.session, i, None);
                 let full = self.session.full();
                 let frame = frames
                     .iter()
@@ -561,10 +564,7 @@ impl App {
             return;
         };
         let shown = selection.frame.shown;
-        let ranked = |column: usize| {
-            let first = candles.list[column].first;
-            view::ranked_frames(&self.session, first, candles.seconds, shown)
-        };
+        let ranked = |column: usize| candles.ranked_frames(&self.session, column, shown);
         let frames = ranked(column);
         let index = frames.iter().position(|frame| frame.shown == shown);
         let next = index.and_then(|index| index.checked_add_signed(by));

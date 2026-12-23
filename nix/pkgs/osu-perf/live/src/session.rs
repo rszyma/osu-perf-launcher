@@ -129,8 +129,8 @@ pub struct Frame {
     missed: bool,
     /// That frame, if osu! tells about it.
     pub late: Option<Late>,
-    /// Whether the game was in a map. Always true if it does not tell.
-    in_map: bool,
+    /// Whether the game was in a map and had the focus. Always true if it does not tell.
+    pub in_map: bool,
     /// How long before `shown` each step started, in microseconds.
     starts: [u32; STEPS],
 }
@@ -275,6 +275,8 @@ pub struct CauseSummary {
 pub struct Summary {
     pub frames: u32,
     pub refreshes: u64,
+    /// The frames which the compositor drew itself, instead of direct scanout.
+    pub composited: u32,
     pub count: u32,
     pub lost: u32,
     pub causes: [CauseSummary; Cause::ALL.len()],
@@ -286,6 +288,7 @@ impl Summary {
     pub fn add(&mut self, frame: &Frame) {
         self.frames += 1;
         self.refreshes += u64::from(frame.stay);
+        self.composited += u32::from(!frame.direct_scanout);
         let Some(cause) = frame.cause else { return };
         if frame.after_break {
             self.lost_after_break += u32::from(frame.lost);
@@ -347,6 +350,8 @@ pub struct Second {
     pub notable: Vec<Frame>,
     /// For how many refreshes its frames stay when nothing is late.
     pub usual: u16,
+    /// The frames without direct scanout.
+    pub composited: u32,
     pub stutters: u32,
     /// The longest stay of a frame which stayed too long, in refreshes.
     pub longest_stay: u16,
@@ -437,10 +442,13 @@ pub struct Session {
     pub on_battery: bool,
 
     pub frames: VecDeque<Frame>,
+    /// The seconds with frames in maps. They have only these frames.
     pub seconds: Vec<Second>,
     pub summary: Summary,
-    /// The frames in menus and while a map loads or is paused. Nothing else counts them.
+    /// The frames in menus, while a map loads or is paused, and without the focus. No other number
+    /// counts them.
     pub outside: Summary,
+    pub outside_seconds: Vec<Second>,
     pub typical: Typical,
     pub ready_typical: Typical,
     full_frames: u32,
@@ -469,6 +477,19 @@ impl Session {
 
     pub fn is_osu(&self) -> bool {
         self.app.as_deref().is_some_and(is_osu)
+    }
+
+    /// The first and the last second with frames.
+    pub fn span(&self) -> Option<(u64, u64)> {
+        let first = [self.seconds.first(), self.outside_seconds.first()];
+        let last = [self.seconds.last(), self.outside_seconds.last()];
+        let first = first
+            .into_iter()
+            .flatten()
+            .map(|second| second.time)
+            .min()?;
+        let last = last.into_iter().flatten().map(|second| second.time).max()?;
+        Some((first, last))
     }
 
     /// Whether the latency starts at the osu! update, instead of when the frame was ready.
@@ -649,6 +670,9 @@ impl Session {
         if self.summary.frames + self.outside.frames > 0 || !self.waiting.is_empty() {
             self.finish_seconds(true);
             let mut old = std::mem::take(self);
+            // The new game may not tell what it does.
+            let ended = old.last.map_or(0, |last| last.shown);
+            old.in_map.retain(|(since, _)| *since > ended);
             *self = Self {
                 only_app: old.only_app.take(),
                 wall: old.wall,
@@ -816,7 +840,9 @@ impl Session {
                     let missed = self.has_miss(frame.shown_us);
                     // A new state starts in the update which reports it.
                     let update = osu.and_then(|osu| osu.update).map(|update| update / 1000);
-                    let in_map = self.is_in_map(update.unwrap_or(frame.shown_us));
+                    // Without the focus, a map can go on, but osu! neither paces nor logs its frames.
+                    let paced = self.in_map.is_empty() || osu.is_some();
+                    let in_map = paced && self.is_in_map(update.unwrap_or(frame.shown_us));
                     Frame {
                         missed,
                         in_map,
@@ -892,27 +918,56 @@ impl Session {
         }
         self.last = before;
 
-        let (mut frames, outside): (Vec<_>, Vec<_>) =
-            frames.into_iter().partition(|frame| frame.in_map);
-        for mut frame in outside {
+        for frame in frames.iter_mut().filter(|frame| !frame.in_map) {
             frame.after_break = false;
-            self.outside.add(&frame);
+        }
+        self.frames.extend(&frames);
+        let old = self.frames.len().saturating_sub(MAX_FRAMES);
+        self.frames.drain(..old);
+
+        let (frames, outside): (Vec<_>, Vec<_>) =
+            frames.into_iter().partition(|frame| frame.in_map);
+        if !outside.is_empty() {
+            for frame in &outside {
+                self.outside.add(frame);
+            }
+            let second = self.second_of(time, &outside, usual);
+            self.outside_seconds.push(second);
         }
         if frames.is_empty() {
             return;
         }
-        let typical = Typical::of(&frames, true);
-        let ready_typical = Typical::of(&frames, false);
+        for frame in &frames {
+            let slower = |slowest: Option<Frame>, full: bool| {
+                slowest.is_none_or(|s| s.latency_us(full) < frame.latency_us(full))
+            };
+            if frame.full && !frame.after_break && slower(self.slowest, true) {
+                self.slowest = Some(*frame);
+            }
+            if !frame.after_break && slower(self.ready_slowest, false) {
+                self.ready_slowest = Some(*frame);
+            }
+            self.full_frames += u32::from(frame.full);
+            self.summary.add(frame);
+        }
+        let second = self.second_of(time, &frames, usual);
+        self.typical.merge(&second.typical);
+        self.ready_typical.merge(&second.ready_typical);
+        self.seconds.push(second);
+    }
 
+    /// Sums up the frames of a second.
+    fn second_of(&self, time: u64, frames: &[Frame], usual: u16) -> Second {
         let mut second = Second {
             time,
             latency: Histogram::default(),
             ready_latency: Histogram::default(),
-            typical,
-            ready_typical,
+            typical: Typical::of(frames, true),
+            ready_typical: Typical::of(frames, false),
             slowest: None,
             notable: Vec::new(),
             usual,
+            composited: frames.iter().filter(|f| !f.direct_scanout).count() as u32,
             stutters: 0,
             longest_stay: 0,
             only_after_break: true,
@@ -926,7 +981,7 @@ impl Session {
         };
         let mut load = 0.;
         let mut full = 0;
-        for frame in &mut frames {
+        for frame in frames {
             if let Some(cause) = frame.cause {
                 second.stutters += 1;
                 second.longest_stay = second.longest_stay.max(frame.stay);
@@ -943,33 +998,19 @@ impl Session {
                 load += steps[UPDATES].max(steps[DRAWS]).max(steps[GPU]);
                 full += 1;
             }
-            let is_full = frame.full;
-            let slower = |slowest: Option<Frame>, full: bool| {
-                slowest.is_none_or(|s| s.latency_us(full) < frame.latency_us(full))
-            };
-            if is_full && !frame.after_break && slower(self.slowest, true) {
-                self.slowest = Some(*frame);
-            }
-            if !frame.after_break && slower(self.ready_slowest, false) {
-                self.ready_slowest = Some(*frame);
-            }
-            let known = second.slowest.is_some_and(|slowest| slowest.full);
-            if (is_full && !known) || (is_full == known && slower(second.slowest, is_full)) {
+            let slower = second.slowest.is_none_or(|slowest| {
+                let latency = |frame: &Frame| (frame.full, frame.latency_us(frame.full));
+                latency(&slowest) < latency(frame)
+            });
+            if slower {
                 second.slowest = Some(*frame);
             }
-            self.summary.add(frame);
         }
         if full > 0 {
+            let refresh = self.output.refresh_us.max(1);
             second.load = Some(load / full as f32 / (refresh as f32 / 1000.));
         }
-
-        self.full_frames += full;
-        self.typical.merge(&second.typical);
-        self.ready_typical.merge(&second.ready_typical);
-        self.frames.extend(frames);
-        let old = self.frames.len().saturating_sub(MAX_FRAMES);
-        self.frames.drain(..old);
-        self.seconds.push(second);
+        second
     }
 
     /// Why the frame did not come in time for the VBlank before it.
@@ -1194,8 +1235,42 @@ mod tests {
         assert_eq!((freezes.count, session.outside.count), (8, 8));
         assert!(session.typical.steps().is_some());
 
+        // The chart has them in columns of their own. In a column with both, only the map counts.
+        let candles = view::Candles::new(&session, 100);
+        let outside = |candles: &view::Candles| {
+            let outside = candles.list.iter().filter(|candle| candle.outside);
+            outside.count()
+        };
+        assert_eq!((candles.list.len(), outside(&candles)), (35, 7));
+        assert!(candles.frames(&session, 0, None).iter().all(|f| !f.in_map));
+        let candles = view::Candles::new(&session, 20);
+        assert_eq!((candles.seconds, outside(&candles)), (2, 3));
+        assert!(candles.frames(&session, 2, None).iter().all(|f| f.in_map));
+        assert_eq!(
+            session.frames.iter().filter(|f| !f.in_map).count() as u32,
+            session.outside.frames
+        );
+
+        // Autoplay goes on in the background.
+        let mut played = vec![Story::Good; 10];
+        played.extend([Story::Unfocused; 8]);
+        played.extend([Story::Good; 10]);
+        let session = play(&Simulation::default().run(&played));
+        assert_eq!(session.summary.count, 0);
+        assert!(session.seconds.len() <= 21);
+        assert!(session.outside_seconds.len() >= 8 && session.outside.count > 0);
+
+        assert_eq!(session.summary.composited, 0);
+        let session = play(&Simulation::default().run(&[Story::Good, Story::Niri, Story::Menu]));
+        assert_eq!(
+            (session.summary.composited, session.outside.composited),
+            (1, 0)
+        );
+        assert_eq!(session.seconds[1].composited, 1);
+
         let session = play(&Simulation::default().run(&[Story::Menu; 6]));
         assert_eq!((session.summary.frames, session.seconds.len()), (0, 0));
+        assert_eq!(session.outside_seconds.len(), 6);
         assert!(session.outside.frames > 900);
         assert_eq!(session.presses.count(), 0);
     }
@@ -1331,7 +1406,7 @@ mod tests {
         let first = Simulation::default().run(&story("smooth"));
         let second = first.replace("\"window_id\":1,", "\"window_id\":9,");
         let second = second.replace("{\"id\":1,", "{\"id\":9,");
-        // Three minutes later.
+        // Three minutes later, without a log.
         let mut session = Session::default();
         for line in first.lines() {
             session.add(input::parse(line).unwrap().unwrap());
@@ -1340,6 +1415,9 @@ mod tests {
             let Some(mut later) = input::parse(line).unwrap() else {
                 continue;
             };
+            if matches!(later, Input::Osu(_) | Input::OsuHeader) {
+                continue;
+            }
             if let Input::Niri(outputs) = &mut later {
                 for output in outputs.values_mut() {
                     output.monotonic_us += 180 * SECOND;
@@ -1354,7 +1432,7 @@ mod tests {
             session.add(later);
         }
         session.finish();
-        assert_eq!(session.seconds.len(), 60);
+        assert_eq!((session.seconds.len(), session.outside.frames), (60, 0));
         let ended = session.ended.unwrap();
         assert_eq!(ended.seconds.len(), 60);
         assert!(ended.full());
