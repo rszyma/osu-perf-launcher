@@ -195,7 +195,8 @@ fn run(args: Args) -> Result<(), String> {
         (160, u16::MAX)
     };
     app.size = (width.into(), height.into());
-    if app.session.summary.frames == 0 && state.bad_lines > 0 {
+    let frames = app.session.summary.frames + app.session.outside.frames;
+    if frames == 0 && state.bad_lines > 0 {
         let lines = view::plural(state.bad_lines, "line");
         return Err(format!(
             "could not read {lines}, the last: {}",

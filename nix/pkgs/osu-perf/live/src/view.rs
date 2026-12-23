@@ -2,8 +2,8 @@
 
 use crate::input::Check;
 use crate::session::{
-    Cause, CauseSummary, DRAWS, Frame, GPU, Histogram, NIRI, RENDERS, STEPS, Second, Session,
-    Summary, UPDATES, WAITS_FOR_NIRI, WAITS_FOR_SCREEN,
+    Cause, CauseSummary, DRAWS, Frame, GPU, Histogram, LateReason, NIRI, RENDERS, STEPS, Second,
+    Session, Summary, UPDATES, WAITS_FOR_NIRI, WAITS_FOR_SCREEN,
 };
 use crate::text::{self, BLOCK, BOLD, Color, DIM, Line, PLAIN, Style, color};
 
@@ -408,7 +408,7 @@ impl View<'_> {
 
         let (word, style, text) = if summary.lost == 0 {
             let text = if summary.lost_after_break > 0 {
-                "The only stutter was right after a break."
+                "The only stutter was right after a break or a start."
             } else {
                 "No frame came late."
             };
@@ -465,6 +465,17 @@ impl View<'_> {
                 Line::plain("This niri does not send its frames. The panel needs a niri whose"),
                 Line::plain("`niri msg --json render-times` has \"recent_frames\"."),
             ];
+        }
+        if self.session.outside.frames > 0 {
+            let text = if self.interactive {
+                "Waiting for a map. Play one, then come back to this window."
+            } else {
+                "No map was played."
+            };
+            return [Some(Line::plain(text)), self.outside()]
+                .into_iter()
+                .flatten()
+                .collect();
         }
         let mut lines = vec![Line::plain(if self.interactive {
             "Waiting for the game. Play for a while, then come back to this window."
@@ -700,7 +711,7 @@ impl View<'_> {
             };
             if summary.lost_after_break > 0 {
                 let more = summary.lost_after_break;
-                text.push_str(&format!(", and {more} right after a break"));
+                text.push_str(&format!(", and {more} right after a break or a start"));
             }
             lines.push(Line::styled("  Stutter", BOLD).with(format!("   {text}"), PLAIN));
             &self.session.summary
@@ -725,7 +736,29 @@ impl View<'_> {
                 lines.push(line);
             }
         }
+        if selected.is_none() {
+            lines.extend(self.outside());
+        }
         lines
+    }
+
+    /// What happened outside of maps, which no other number contains.
+    fn outside(&self) -> Option<Line> {
+        let outside = &self.session.outside;
+        if outside.frames == 0 {
+            return None;
+        }
+        let freezes = &outside.causes[Cause::Freeze as usize];
+        let mut text = match freezes.longest {
+            Some(longest) => {
+                let (gap, at) = (longest.gap / 1000, self.clock(longest.shown));
+                let freezes = plural(freezes.count, "freeze");
+                format!("{freezes}, the longest {gap} ms at {at}")
+            }
+            None => "no freezes".to_owned(),
+        };
+        text.push_str(" (not counted anywhere else)");
+        Some(Line::styled("  Outside of maps", BOLD).with(format!("   {text}"), PLAIN))
     }
 
     /// The stutter in some seconds. The stutter after a break counts here.
@@ -803,7 +836,23 @@ impl View<'_> {
             }
             Cause::Missed => {
                 let frames = plural(summary.count, "frame");
-                let text = format!("{frames} missed the refresh, although no step was slow");
+                let mut reasons: Vec<_> = LateReason::ALL
+                    .into_iter()
+                    .map(|reason| (summary.late[reason as usize], reason.name()))
+                    .filter(|(count, _)| *count > 0)
+                    .collect();
+                reasons.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+                if reasons.is_empty() {
+                    let text = format!("{frames} missed the refresh, although no step was slow");
+                    return (text, None);
+                }
+                let latest = summary.latest as f32 / 1000.;
+                let reasons: Vec<_> = reasons
+                    .into_iter()
+                    .map(|(count, name)| format!("{name} ({count})"))
+                    .collect();
+                let reasons = reasons.join(", ");
+                let text = format!("{frames}, up to {latest:.2} ms later than planned: {reasons}");
                 (text, None)
             }
             Cause::Unknown => {

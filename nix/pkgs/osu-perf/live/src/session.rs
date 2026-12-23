@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use crate::input::{Check, Clocks, Input, NiriFrame, NiriOutput, OsuFrame, OsuLine};
+use crate::input::{Check, Clocks, Input, LateFrame, NiriFrame, NiriOutput, OsuFrame, OsuLine};
 
 /// The steps of a frame, from the start of its update to the screen.
 pub const STEPS: usize = 7;
@@ -72,6 +72,41 @@ impl Cause {
     }
 }
 
+/// What made a frame finish later than planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LateReason {
+    Gpu,
+    Cpu,
+    /// The draw thread had to wait for an update.
+    Update,
+    /// The draw thread woke up too late.
+    Start,
+    /// It was finished as planned, so the plan was too tight.
+    Plan,
+}
+
+impl LateReason {
+    pub const ALL: [Self; 5] = [Self::Gpu, Self::Cpu, Self::Update, Self::Start, Self::Plan];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Gpu => "the GPU took longer",
+            Self::Cpu => "the CPU took longer",
+            Self::Update => "late update",
+            Self::Start => "late start",
+            Self::Plan => "ready as planned",
+        }
+    }
+}
+
+/// The frame which missed its refresh, so that the frame before stayed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Late {
+    pub reason: LateReason,
+    /// How much later than planned it was finished, in microseconds.
+    pub by: u32,
+}
+
 /// A frame of the game which was shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frame {
@@ -92,6 +127,10 @@ pub struct Frame {
     pub full: bool,
     /// Whether osu! made a frame around this one for a refresh which did not show it.
     missed: bool,
+    /// That frame, if osu! tells about it.
+    pub late: Option<Late>,
+    /// Whether the game was in a map. Always true if it does not tell.
+    in_map: bool,
     /// How long before `shown` each step started, in microseconds.
     starts: [u32; STEPS],
 }
@@ -126,6 +165,8 @@ impl Frame {
             direct_scanout: niri.direct_scanout,
             full: known.is_some(),
             missed: false,
+            late: None,
+            in_map: true,
             starts,
         }
     }
@@ -223,6 +264,10 @@ pub struct CauseSummary {
     pub slowest: Option<(f32, Frame)>,
     /// The sum of these steps, to get their average.
     pub sum: f32,
+    /// How many of the frames which missed their refresh were late for each reason.
+    pub late: [u32; LateReason::ALL.len()],
+    /// The most that one of them was later than planned, in microseconds.
+    pub latest: u32,
 }
 
 /// The stutter in some frames.
@@ -260,6 +305,10 @@ impl Summary {
         summary.count += 1;
         summary.lost += u32::from(frame.lost);
         summary.sum += slow;
+        if let Some(late) = frame.late {
+            summary.late[late.reason as usize] += 1;
+            summary.latest = summary.latest.max(late.by);
+        }
         if summary
             .longest
             .is_none_or(|longest| longest.gap < frame.gap)
@@ -364,6 +413,10 @@ pub struct Session {
     osu_frames: BTreeMap<u64, OsuFrame>,
     /// The lines of osu! with frames which missed their refresh: when they start and end.
     misses: VecDeque<(u64, u64)>,
+    /// The frames which missed their refresh, if osu! tells which.
+    late_frames: VecDeque<LateFrame>,
+    /// Whether the game was in a map, since a time.
+    in_map: VecDeque<(u64, bool)>,
     osu_until: u64,
     niri_until: u64,
     /// When another window had the focus, or frames are missing in the data.
@@ -386,6 +439,8 @@ pub struct Session {
     pub frames: VecDeque<Frame>,
     pub seconds: Vec<Second>,
     pub summary: Summary,
+    /// The frames in menus and while a map loads or is paused. Nothing else counts them.
+    pub outside: Summary,
     pub typical: Typical,
     pub ready_typical: Typical,
     full_frames: u32,
@@ -591,7 +646,7 @@ impl Session {
             }
             return;
         }
-        if self.summary.frames > 0 || !self.waiting.is_empty() {
+        if self.summary.frames + self.outside.frames > 0 || !self.waiting.is_empty() {
             self.finish_seconds(true);
             let mut old = std::mem::take(self);
             *self = Self {
@@ -600,6 +655,8 @@ impl Session {
                 osu_frames: std::mem::take(&mut old.osu_frames),
                 osu_until: old.osu_until,
                 misses: std::mem::take(&mut old.misses),
+                late_frames: std::mem::take(&mut old.late_frames),
+                in_map: std::mem::take(&mut old.in_map),
                 niri_until: old.niri_until,
                 interruptions: std::mem::take(&mut old.interruptions),
                 last_numbers: std::mem::take(&mut old.last_numbers),
@@ -616,7 +673,14 @@ impl Session {
 
     fn add_osu(&mut self, line: OsuLine) {
         let time = line.time / 1000;
-        if self.osu_until > 1 && time > self.osu_until && self.focused {
+        for state in &line.states {
+            let since = state.since / 1000;
+            if self.in_map.back().is_none_or(|(last, _)| *last < since) {
+                let in_map = matches!(state.state.as_str(), "playing" | "replay");
+                self.in_map.push_back((since, in_map));
+            }
+        }
+        if self.osu_until > 1 && time > self.osu_until && self.focused && self.is_in_map(time) {
             self.made.0 += u64::from(line.made);
             self.made.1 += (time - self.osu_until).min(2 * SECOND);
         }
@@ -624,7 +688,9 @@ impl Session {
         let refresh = u64::from(self.output.refresh_us);
         let length = time.saturating_sub(self.osu_until);
         let one_per_refresh = u64::from(line.made) * refresh <= length + length / 10 + refresh;
-        if line.discarded > 0 && refresh > 0 && one_per_refresh {
+        if let Some(late) = line.late {
+            self.late_frames.extend(late);
+        } else if line.discarded > 0 && refresh > 0 && one_per_refresh {
             self.misses.push_back((self.osu_until, time));
         }
         self.osu_until = time;
@@ -635,7 +701,9 @@ impl Session {
             }
         }
         for press in line.presses {
-            if let (Some(arrived), Some(update)) = (press.arrived, press.update) {
+            if let (Some(arrived), Some(update)) = (press.arrived, press.update)
+                && self.is_in_map(update / 1000)
+            {
                 let wait = (update.saturating_sub(arrived) / 1000) as u32;
                 self.presses.add(wait);
                 let wait = wait as f32 / 1000.;
@@ -647,6 +715,23 @@ impl Session {
         self.osu_frames = self.osu_frames.split_off(&old);
         while self.misses.front().is_some_and(|(_, end)| *end < old) {
             self.misses.pop_front();
+        }
+        let is_old = |late: &LateFrame| late.vblank.is_none_or(|vblank| vblank / 1000 < old);
+        while self.late_frames.front().is_some_and(is_old) {
+            self.late_frames.pop_front();
+        }
+        // The last one before then still tells about the time after it.
+        while self.in_map.get(1).is_some_and(|(since, _)| *since < old) {
+            self.in_map.pop_front();
+        }
+    }
+
+    /// Whether the game was in a map at this time, or does not tell.
+    fn is_in_map(&self, time: u64) -> bool {
+        let next = self.in_map.partition_point(|(since, _)| *since <= time);
+        match next.checked_sub(1) {
+            Some(i) => self.in_map[i].1,
+            None => self.in_map.is_empty(),
         }
     }
 
@@ -662,6 +747,40 @@ impl Session {
         // osu! learns of it a bit later, so it can be in the next line.
         let mut misses = self.misses.iter();
         misses.any(|(start, end)| (start.saturating_sub(SECOND / 10)..=*end).contains(&shown))
+    }
+
+    /// The frame which was planned for a refresh between these two shown frames.
+    fn find_late(&self, before: u64, shown: u64, normal: &[f32; STEPS]) -> Option<Late> {
+        let half = u64::from(self.output.refresh_us / 2);
+        let missed = before + half..shown.saturating_sub(half);
+        let us = |ns: Option<u64>| ns.map(|ns| ns / 1000);
+        let late = self
+            .late_frames
+            .iter()
+            .find(|late| us(late.vblank).is_some_and(|vblank| missed.contains(&vblank)))?;
+
+        let (draw, swap) = (us(late.draw)?, us(late.swap)?);
+        let (planned, target) = (us(late.planned)?, us(late.target)?);
+        let began = draw.max(us(late.update_end).unwrap_or(draw));
+        let took = |from: u64, to: u64| to.saturating_sub(from) as f32;
+        let ready = us(late.gpu);
+        let by = ready.unwrap_or(swap).saturating_sub(target) as u32;
+        if by == 0 && ready.is_some() {
+            let reason = LateReason::Plan;
+            return Some(Late { reason, by });
+        }
+        let (reason, _) = [
+            (LateReason::Start, took(planned, draw)),
+            (LateReason::Update, took(draw, began)),
+            (LateReason::Cpu, took(began, swap) - normal[DRAWS] * 1000.),
+            (
+                LateReason::Gpu,
+                ready.map_or(0., |ready| took(swap, ready) - normal[GPU] * 1000.),
+            ),
+        ]
+        .into_iter()
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))?;
+        Some(Late { reason, by })
     }
 
     fn was_interrupted(&self, from: u64, to: u64) -> bool {
@@ -695,8 +814,12 @@ impl Session {
                 .map(|(frame, ready)| {
                     let osu = self.take_osu_frame(frame.shown_us);
                     let missed = self.has_miss(frame.shown_us);
+                    // A new state starts in the update which reports it.
+                    let update = osu.and_then(|osu| osu.update).map(|update| update / 1000);
+                    let in_map = self.is_in_map(update.unwrap_or(frame.shown_us));
                     Frame {
                         missed,
+                        in_map,
                         ..Frame::new(&frame, ready, osu.as_ref())
                     }
                 })
@@ -724,6 +847,9 @@ impl Session {
                 }
                 _ => self.break_ended = frame.shown,
             }
+            if frame.in_map && last.is_some_and(|last| !last.in_map) {
+                self.break_ended = frame.shown;
+            }
             frame.after_break = frame.shown < self.break_ended + SETTLE;
             last = Some(*frame);
         }
@@ -745,14 +871,38 @@ impl Session {
             usual_stay(&frames, self.commit_rate)
         };
 
-        let typical = Typical::of(&frames, true);
-        let ready_typical = Typical::of(&frames, false);
+        let of_all = Typical::of(&frames, true);
+        let ready_of_all = Typical::of(&frames, false);
         let normal = self
             .typical
             .steps()
-            .or(typical.steps())
-            .or(ready_typical.steps())
+            .or(of_all.steps())
+            .or(ready_of_all.steps())
             .unwrap_or_default();
+
+        let mut before = self.last;
+        for frame in &mut frames {
+            if frame.gap > 0 && frame.stay > usual {
+                frame.lost = frame.stay - usual;
+                let shown_before = before.map_or(0, |before| before.shown);
+                frame.late = self.find_late(shown_before, frame.shown, &normal);
+                frame.cause = Some(self.find_cause(frame, &normal));
+            }
+            before = Some(*frame);
+        }
+        self.last = before;
+
+        let (mut frames, outside): (Vec<_>, Vec<_>) =
+            frames.into_iter().partition(|frame| frame.in_map);
+        for mut frame in outside {
+            frame.after_break = false;
+            self.outside.add(&frame);
+        }
+        if frames.is_empty() {
+            return;
+        }
+        let typical = Typical::of(&frames, true);
+        let ready_typical = Typical::of(&frames, false);
 
         let mut second = Second {
             time,
@@ -777,10 +927,7 @@ impl Session {
         let mut load = 0.;
         let mut full = 0;
         for frame in &mut frames {
-            if frame.gap > 0 && frame.stay > usual {
-                frame.lost = frame.stay - usual;
-                let cause = self.find_cause(frame, &normal);
-                frame.cause = Some(cause);
+            if let Some(cause) = frame.cause {
                 second.stutters += 1;
                 second.longest_stay = second.longest_stay.max(frame.stay);
                 second.only_after_break &= frame.after_break;
@@ -819,7 +966,6 @@ impl Session {
         self.full_frames += full;
         self.typical.merge(&second.typical);
         self.ready_typical.merge(&second.ready_typical);
-        self.last = frames.last().copied().or(self.last);
         self.frames.extend(frames);
         let old = self.frames.len().saturating_sub(MAX_FRAMES);
         self.frames.drain(..old);
@@ -870,7 +1016,7 @@ impl Session {
                 Cause::Cpu
             };
         }
-        if frame.missed {
+        if frame.missed || frame.late.is_some() {
             return Cause::Missed;
         }
         Cause::Unknown
@@ -975,13 +1121,83 @@ mod tests {
         }
     }
 
+    /// The recording as an osu! writes it which tells neither late frames nor what it does.
+    fn without_late_and_states(recording: &str) -> String {
+        let mut old = String::new();
+        for line in recording.lines() {
+            let mut line = line.to_owned();
+            if let Some(states) = line.find(",\"states\":") {
+                line.replace_range(states.., "}");
+                let late = line.find(",\"late\":").unwrap();
+                line.replace_range(late..line.find(",\"presses\":").unwrap(), "");
+            }
+            old.push_str(&line);
+            old.push('\n');
+        }
+        old
+    }
+
     #[test]
     fn unshown_backup_frames_are_no_misses() {
         let mut seconds = vec![Story::Good; 12];
         seconds[6] = Story::Missed;
-        let recording = Simulation::default().run(&seconds);
+        let recording = without_late_and_states(&Simulation::default().run(&seconds));
+        assert_eq!(causes(&play(&recording)), [(Cause::Missed, 1, 1)]);
         let session = play(&recording.replace("\"made\":1", "\"made\":2"));
         assert_eq!(causes(&session), [(Cause::Unknown, 1, 1)]);
+    }
+
+    #[test]
+    fn tells_why_a_frame_missed_its_refresh() {
+        let mut seconds = vec![Story::Good; 12];
+        seconds[6] = Story::Missed;
+        let recording = Simulation::default().run(&seconds);
+        let missed = |recording: &str| {
+            let session = play(recording);
+            assert_eq!(causes(&session), [(Cause::Missed, 1, 1)]);
+            let mut late = session.frames.iter().filter_map(|frame| frame.late);
+            (late.next().unwrap(), late.next())
+        };
+        let (reason, by) = (LateReason::Gpu, 1000);
+        assert_eq!(missed(&recording), (Late { reason, by }, None));
+
+        // The same frame, but it started late, or was finished in time.
+        let start = recording.find("\"late\":[{").unwrap();
+        let field = |name: &str| {
+            let start = start + recording[start..].find(name).unwrap() + name.len();
+            let end = start + recording[start..].find([',', '}']).unwrap();
+            let value: u64 = recording[start..end].parse().unwrap();
+            (start..end, value)
+        };
+        let with = |name: &str, value: u64| {
+            let mut changed = recording.clone();
+            changed.replace_range(field(name).0, &value.to_string());
+            changed
+        };
+        let planned = field("\"planned\":").1;
+        let (late, _) = missed(&with("\"planned\":", planned - 3_000_000));
+        assert_eq!(late.reason, LateReason::Start);
+        let target = field("\"target\":").1;
+        let (late, _) = missed(&with("\"target\":", target + 1_500_000));
+        assert_eq!((late.reason, late.by), (LateReason::Plan, 0));
+    }
+
+    #[test]
+    fn menus_count_apart() {
+        let session = play(&Simulation::default().run(&story("menus")));
+        // The last frame of the map is shown in the next second.
+        assert_eq!(session.seconds.len(), 28);
+        assert_eq!(session.seconds[27].ready_latency.count(), 1);
+        assert_eq!(causes(&session), [(Cause::Missed, 2, 2)]);
+        // Eight seconds with a freeze each.
+        let freezes = session.outside.causes[Cause::Freeze as usize];
+        assert_eq!((freezes.count, session.outside.count), (8, 8));
+        assert!(session.typical.steps().is_some());
+
+        let session = play(&Simulation::default().run(&[Story::Menu; 6]));
+        assert_eq!((session.summary.frames, session.seconds.len()), (0, 0));
+        assert!(session.outside.frames > 900);
+        assert_eq!(session.presses.count(), 0);
     }
 
     #[test]

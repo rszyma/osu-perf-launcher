@@ -64,6 +64,32 @@ pub struct OsuLine {
     pub dropped: u32,
     pub frames: Vec<OsuFrame>,
     pub presses: Vec<Press>,
+    /// The frames planned to be shown which never were. Older versions of osu! do not tell.
+    pub late: Option<Vec<LateFrame>>,
+    /// The first one is what the game did when the line started.
+    #[serde(default)]
+    pub states: Vec<GameState>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct LateFrame {
+    pub update_end: Option<u64>,
+    pub draw: Option<u64>,
+    pub swap: Option<u64>,
+    pub gpu: Option<u64>,
+    /// When the draw thread was to start.
+    pub planned: Option<u64>,
+    /// When the GPU was to be finished.
+    pub target: Option<u64>,
+    /// When the frame was to be shown.
+    pub vblank: Option<u64>,
+}
+
+/// What the game does, since a time.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GameState {
+    pub since: u64,
+    pub state: String,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

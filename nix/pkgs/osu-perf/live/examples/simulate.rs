@@ -18,6 +18,8 @@ pub enum Second {
     Missed,
     /// niri renders too long once.
     Niri,
+    /// Not in a map, with a freeze.
+    Menu,
     /// The GPU takes longer than a refresh for each frame.
     Overloaded,
 }
@@ -76,6 +78,7 @@ impl Simulation {
             let mut niri = String::new();
             let mut osu = String::new();
             let mut presses = String::new();
+            let mut late = String::new();
             let mut in_second = 0;
             while vblank + refresh < end {
                 vblank += refresh;
@@ -99,10 +102,23 @@ impl Simulation {
                 if self.half_rate && in_second % 2 == 0 {
                     continue;
                 }
-                if *second == Second::Freeze && (60..83).contains(&in_second) {
+                let freezes = matches!(second, Second::Freeze | Second::Menu);
+                if freezes && (60..83).contains(&in_second) {
                     continue;
                 }
                 if *second == Second::Missed && in_second == 90 {
+                    // The GPU took 1 ms longer.
+                    let (target, swap) = (start - 700, start - 2300);
+                    let _ = write!(
+                        late,
+                        "{{\"update\":{0},\"update_end\":{1},\"draw\":{0},\"swap\":{2},\"gpu\":{3},\"planned\":{0},\"target\":{4},\"vblank\":{5}}}",
+                        (target - 1950) * 1000,
+                        (target - 1840) * 1000,
+                        swap * 1000,
+                        (swap + 2600) * 1000,
+                        target * 1000,
+                        vblank * 1000,
+                    );
                     continue;
                 }
 
@@ -194,14 +210,20 @@ impl Simulation {
             }
             if self.log && !away {
                 let missed = *second == Second::Missed;
+                let state = if *second == Second::Menu {
+                    "menu"
+                } else {
+                    "playing"
+                };
                 let made = in_second * if missed { 1 } else { 2 };
                 let discarded = u32::from(missed);
                 let _ = writeln!(
                     out,
-                    "{{\"time\":{},\"made\":{made},\"discarded\":{discarded},\"dropped\":0,\"frames\":[{}],\"presses\":[{}]}}",
+                    "{{\"time\":{},\"made\":{made},\"discarded\":{discarded},\"dropped\":0,\"frames\":[{}],\"late\":[{late}],\"presses\":[{}],\"states\":[{{\"since\":{},\"state\":\"{state}\"}}]}}",
                     (end + 300_000) * 1000,
                     osu.trim_end_matches(','),
                     presses.trim_end_matches(','),
+                    (end - 1_000_000) * 1000,
                 );
             }
         }
@@ -236,6 +258,14 @@ pub fn story(name: &str) -> Vec<Second> {
         "overloaded" => vec![Overloaded; 60],
         // More than two hours, longer than the panel keeps each frame.
         "long" => story("mixed").repeat(60),
+        "menus" => [
+            vec![Menu; 5],
+            good(20),
+            vec![Missed; 2],
+            good(5),
+            vec![Menu; 3],
+        ]
+        .concat(),
         "freeze" => [good(20), vec![Freeze], good(20)].concat(),
         _ => [
             good(40),
