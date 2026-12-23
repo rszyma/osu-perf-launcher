@@ -15,6 +15,8 @@ const ROWS: usize = 8;
 const WATERFALL: usize = 24;
 /// Where the waterfall starts.
 const WATERFALL_LEFT: usize = 51;
+/// How many columns the steps of all frames have at most.
+const SUMMARY: usize = 50;
 /// How many columns the zoomed chart has.
 const ZOOM_COLUMNS: usize = 60;
 
@@ -230,7 +232,7 @@ impl View<'_> {
             parts.push(part(9, self.waiting()));
         } else if let (true, Some(selection)) = (self.zoomed, self.selection) {
             parts.push(part(8, [self.path(), self.zoom(&selection)].concat()));
-            parts.push(part(7, self.steps()));
+            parts.push(part(7, self.steps(&selection)));
         } else {
             let candles = Candles::new(session, candle_columns(self.width));
             parts.push(part(8, [self.path(), self.chart(&candles)].concat()));
@@ -241,7 +243,13 @@ impl View<'_> {
                 least: 3,
                 ..part(6, self.stutter(&candles))
             });
-            parts.push(part(steps, self.steps()));
+            parts.push(part(
+                steps,
+                match &self.selection {
+                    Some(selection) => self.steps(selection),
+                    None => self.all_steps(),
+                },
+            ));
             if self.selection.is_none() {
                 parts.push(part(4, self.presses()));
                 parts.push(part(3, self.settings()));
@@ -1025,35 +1033,115 @@ impl View<'_> {
         format!("while osu! runs: {}", command.unwrap_or(otherwise))
     }
 
-    fn steps(&self) -> Vec<Line> {
+    /// The steps of all frames, one after the other, and how much longer each one can take.
+    fn all_steps(&self) -> Vec<Line> {
+        let session = self.session;
+        let spread = &session.spread;
+        let Some(typical) = session.typical_steps() else {
+            return Vec::new();
+        };
+        let full = session.full();
+        // A typical time is an average, and few frames can be slower than it.
+        let slow = |histogram: &Histogram, typical: f32| {
+            let slow = histogram.quantile(0.99).unwrap_or(typical);
+            slow.max(typical)
+        };
+        let first = if full { 0 } else { NIRI };
+        let sum = |range: std::ops::Range<usize>| typical[range].iter().sum::<f32>();
+        let total = sum(first..STEPS);
+
+        let mut rows = Vec::new();
+        if full {
+            rows.push(("", "update to screen", total, &spread.total, None));
+            rows.push(("├─ ", "osu!", sum(0..NIRI), &spread.osu, None));
+        } else {
+            rows.push(("", "ready to screen", total, &spread.niri, None));
+        }
+        for i in first..STEPS {
+            if full && i == NIRI {
+                rows.push(("└─ ", "niri", sum(NIRI..STEPS), &spread.niri, None));
+            }
+            let last = i == STEPS - 1 || i == NIRI - 1;
+            let prefix = match (full, i < NIRI, last) {
+                (false, _, false) => "├─ ",
+                (false, _, true) => "└─ ",
+                (true, true, false) => "│  ├─ ",
+                (true, true, true) => "│  └─ ",
+                (true, false, false) => "   ├─ ",
+                (true, false, true) => "   └─ ",
+            };
+            rows.push((prefix, STEP_NAMES[i], typical[i], &spread.steps[i], Some(i)));
+        }
+
+        let columns = self.width.saturating_sub(WATERFALL_LEFT + 2);
+        let columns = columns.clamp(WATERFALL, SUMMARY);
+        let start = |step: Option<usize>| step.map_or(0., |i| sum(first..i));
+        let ends = rows
+            .iter()
+            .filter(|(prefix, .., step)| prefix.is_empty() || step.is_some())
+            .map(|(_, _, typical, spread, step)| start(*step) + slow(spread, *typical));
+        // So that a few freezes do not make everything else tiny.
+        let end = ends.fold(total, f32::max).min(total * 2.5).max(0.01);
+        let column = |ms: f32| (ms / end * columns as f32).round() as usize;
+
+        let head = format!("  {:<24}", "Steps of all frames, ms");
+        let mut lines = vec![Line::styled(head, BOLD).with(
+            format!(
+                "{:>10}{:>12}   █ work   ░ waiting   ━ longer in the slowest 1 %",
+                "typical", "slowest 1 %"
+            ),
+            DIM,
+        )];
+        for (prefix, name, typical, spread, step) in rows {
+            let slow = slow(spread, typical);
+            let mut line = self.step_line(prefix, name, typical, Some(slow));
+            let (cell, style) = match step {
+                None if prefix.is_empty() => ("█", PLAIN),
+                None => {
+                    lines.push(line);
+                    continue;
+                }
+                Some(i) if !IS_WORK[i] => ("░", DIM),
+                Some(i) if i < NIRI => ("█", color(Color::Osu)),
+                Some(_) => ("█", color(Color::Niri)),
+            };
+            let start = start(step);
+            let from = column(start).min(columns - 1);
+            let to = column(start + typical).clamp(from + 1, columns);
+            line.pad_to(WATERFALL_LEFT + from);
+            line.push(cell.repeat(to - from), style);
+            let longest = column(start + slow);
+            line.push("━".repeat(longest.min(columns).saturating_sub(to)), style);
+            if longest > columns {
+                line.push("▶", style);
+            }
+            lines.push(line);
+        }
+        lines
+    }
+
+    /// The steps of the selected frame.
+    fn steps(&self, selection: &Selection) -> Vec<Line> {
         let session = self.session;
         let full = session.full();
-        let frame = match self.selection {
-            Some(selection) => selection.frame,
-            None => match session.slowest_frame() {
-                Some(frame) => frame,
-                None => return Vec::new(),
-            },
-        };
+        let frame = selection.frame;
         let Some(typical) = session.typical_steps() else {
             return Vec::new();
         };
         let steps = frame.steps();
         let known = full && frame.full;
-        let which = match self.selection {
-            _ if full && !frame.full => "osu!'s steps of this frame are missing".to_owned(),
-            Some(selection) => {
-                let mut text = self.rank(&selection).unwrap_or_default();
-                text.push_str(&format!("at {}", self.clock_millis(frame.shown)));
-                if frame.lost > 0 {
-                    text.push_str(", after a stutter");
-                }
-                if !frame.in_map {
-                    text.push_str(", outside of maps");
-                }
-                text
+        let which = if full && !frame.full {
+            "osu!'s steps of this frame are missing".to_owned()
+        } else {
+            let mut text = self.rank(selection).unwrap_or_default();
+            text.push_str(&format!("at {}", self.clock_millis(frame.shown)));
+            if frame.lost > 0 {
+                text.push_str(", after a stutter");
             }
-            None => format!("the slowest, at {}", self.clock_millis(frame.shown)),
+            if !frame.in_map {
+                text.push_str(", outside of maps");
+            }
+            text
         };
 
         let notes = self.notes(&frame, &typical);
@@ -1139,7 +1227,7 @@ impl View<'_> {
         }
         lines.extend(below);
 
-        if self.selection.is_some() && frame.gap > 0 {
+        if frame.gap > 0 {
             let refresh = session.output.refresh();
             lines.push(Line::new());
             let gap = frame.gap as f32 / 1000.;

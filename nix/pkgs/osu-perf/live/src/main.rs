@@ -498,9 +498,10 @@ impl App {
             KeyCode::Char('n') => self.next_stutter(true),
             KeyCode::Char('N') => self.next_stutter(false),
             KeyCode::Enter => {
-                // Without a selection, the panel shows the steps of the slowest frame.
+                if self.selection.is_none() {
+                    self.step(-1);
+                }
                 let shown = self.selection.map(|selection| selection.frame);
-                let shown = shown.or(self.session.slowest_frame());
                 if let Some(frame) = shown.filter(|f| self.frame_index(f.shown).is_some()) {
                     self.select(frame);
                     self.zoomed = true;

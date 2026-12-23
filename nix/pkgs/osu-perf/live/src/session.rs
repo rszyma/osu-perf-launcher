@@ -223,6 +223,31 @@ impl Histogram {
     }
 }
 
+/// How often each step took how long, and the steps of osu!, of niri and of both together.
+#[derive(Debug, Default)]
+pub struct Spread {
+    pub steps: [Histogram; STEPS],
+    pub osu: Histogram,
+    pub niri: Histogram,
+    pub total: Histogram,
+}
+
+impl Spread {
+    fn add(&mut self, frame: &Frame) {
+        let ends = frame.starts.iter().skip(1).chain([&0]);
+        for (i, (start, end)) in frame.starts.iter().zip(ends).enumerate() {
+            if frame.full || i >= NIRI {
+                self.steps[i].add(start - end);
+            }
+        }
+        self.niri.add(frame.starts[NIRI]);
+        if frame.full {
+            self.osu.add(frame.starts[0] - frame.starts[NIRI]);
+            self.total.add(frame.starts[0]);
+        }
+    }
+}
+
 /// The average steps of the frames which are neither fast nor slow.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Typical {
@@ -471,8 +496,8 @@ pub struct Session {
     pub typical: Typical,
     pub ready_typical: Typical,
     full_frames: u32,
-    pub slowest: Option<Frame>,
-    ready_slowest: Option<Frame>,
+    /// Without the frames right after a break or a start.
+    pub spread: Spread,
     /// Waits of the button presses until their update, in microseconds.
     pub presses: Histogram,
     pub slowest_press: Option<f32>,
@@ -529,14 +554,6 @@ impl Session {
 
     pub fn typical_latency(&self) -> Option<f32> {
         self.typical_steps().map(|steps| steps.iter().sum())
-    }
-
-    pub fn slowest_frame(&self) -> Option<Frame> {
-        if self.full() {
-            self.slowest
-        } else {
-            self.ready_slowest
-        }
     }
 
     /// How many frames osu! made per second, shown or not.
@@ -1084,14 +1101,8 @@ impl Session {
             return;
         }
         for frame in &frames {
-            let slower = |slowest: Option<Frame>, full: bool| {
-                slowest.is_none_or(|s| s.latency_us(full) < frame.latency_us(full))
-            };
-            if frame.full && !frame.after_break && slower(self.slowest, true) {
-                self.slowest = Some(*frame);
-            }
-            if !frame.after_break && slower(self.ready_slowest, false) {
-                self.ready_slowest = Some(*frame);
+            if !frame.after_break {
+                self.spread.add(frame);
             }
             self.full_frames += u32::from(frame.full);
             self.summary.add(frame);
