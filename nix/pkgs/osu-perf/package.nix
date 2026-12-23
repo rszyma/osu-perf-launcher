@@ -1,8 +1,10 @@
 # osu-perf: picks how to build osu and its latency settings on one screen, builds it with the
 # system's nix, and runs it. `osu-perf doctor` checks the system and a running osu instead,
-# and `osu-perf doctor --watch` traces page flips during play.
+# `osu-perf doctor --live` shows the way of each frame to the screen, and
+# `osu-perf doctor --watch` traces page flips during play.
 {
   lib,
+  callPackage,
   writeShellApplication,
   makeDesktopItem,
   symlinkJoin,
@@ -26,6 +28,8 @@
   flake,
 }:
 let
+  live = callPackage ./live/package.nix { };
+
   doctor = writeShellApplication {
     name = "osu-perf-doctor";
     runtimeInputs = [
@@ -38,6 +42,7 @@ let
       pipewire
     ];
     text = ''
+      LIVE=${lib.getExe live}
       WATCH_BT=${./watch.bt}
       WATCH_AMDGPU_BT=${./watch-amdgpu.bt}
     ''
@@ -83,6 +88,6 @@ symlinkJoin {
     launcher
     desktopItem
   ];
-  passthru = { inherit doctor launcher; };
+  passthru = { inherit doctor launcher live; };
   meta.mainProgram = "osu-perf";
 }

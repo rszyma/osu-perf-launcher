@@ -1,25 +1,32 @@
-# Usage: osu-perf-doctor [--pid PID]
+# Usage: osu-perf-doctor [--json] [--pid PID]
+#        osu-perf-doctor --live [ARGS...]
 #        osu-perf-doctor --watch [--slow US] [--all]
 #
 # Checks the system for settings which affect latency in osu, and a running osu
 # (the first process named "osu!", or PID) for what it got. It only reads.
+#
+# With --json it prints the same checks as one line, a JSON array of
+# {"section", "status": "ok"|"info"|"warn"|"tip", "name", "detail", "hint"}.
+#
+# With --live it runs the live panel ($LIVE), which gets ARGS, and this script's path in
+# $OSU_PERF_DOCTOR.
 #
 # With --watch it traces the compositor's page flips with bpftrace (as root) until Ctrl-C:
 # flips that missed their refresh, took more than US microseconds in the kernel (default 500),
 # did a FULL update or moved buffers, or came after new client buffers. --all prints every flip.
 
 usage() {
-  echo "usage: osu-perf-doctor [--pid PID]" >&2
+  echo "usage: osu-perf-doctor [--json] [--pid PID]" >&2
+  echo "       osu-perf-doctor --live [ARGS...]" >&2
   echo "       osu-perf-doctor --watch [--slow US] [--all]" >&2
   exit 2
 }
 
-pid=""
+pid="" json=0
 case "${1:-}" in
-  "") ;;
-  --pid)
-    [[ ${2:-} =~ ^[0-9]+$ ]] || usage
-    pid="$2"
+  --live)
+    shift
+    exec env OSU_PERF_DOCTOR="$0" "$LIVE" "$@"
     ;;
   --watch)
     args=("$@")
@@ -49,20 +56,80 @@ case "${1:-}" in
     fi
     exec bpftrace --no-warnings -B line -e "$prog" "$((slow_us * 1000))" "$all" "$amdgpu"
     ;;
-  *) usage ;;
 esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --json) json=1 ;;
+    --pid)
+      [[ ${2:-} =~ ^[0-9]+$ ]] || usage
+      pid="$2"
+      shift
+      ;;
+    *) usage ;;
+  esac
+  shift
+done
 
-if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+if [ "$json" = 0 ] && [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   bold=$'\e[1m' dim=$'\e[2m' green=$'\e[32m' cyan=$'\e[36m' yellow=$'\e[33m' reset=$'\e[0m'
 else
   bold="" dim="" green="" cyan="" yellow="" reset=""
 fi
 
-section() { printf '\n%s%s%s\n' "$bold" "$1" "$reset"; }
+section_name="" json_items=""
+section() {
+  section_name="$1"
+  [ "$json" = 1 ] || printf '\n%s%s%s\n' "$bold" "$1" "$reset"
+}
 
-# report ok|info|warn NAME DETAIL [HINT]: DETAIL and HINT can have more lines.
+# json_string TEXT: sets json_text to TEXT as a JSON string.
+json_string() {
+  local text="$1" code char escape
+  escape="\\\\" text="${text//\\/"$escape"}"
+  escape='\"' text="${text//\"/"$escape"}"
+  escape='\n' text="${text//$'\n'/"$escape"}"
+  escape='\t' text="${text//$'\t'/"$escape"}"
+  if [[ $text == *[[:cntrl:]]* ]]; then
+    for ((code = 1; code < 32; code++)); do
+      printf -v escape '\\u%04x' "$code"
+      printf -v char '%b' "\\x${escape: -2}"
+      text="${text//"$char"/"$escape"}"
+    done
+  fi
+  json_text="\"$text\""
+}
+
+# Prints the JSON array, if asked for. Names of devices and threads can hold bytes which are not
+# UTF-8, for example when the kernel cuts a name to 15 bytes: "?" replaces them.
+finish() {
+  [ "$json" = 1 ] || return 0
+  printf '[%s]\n' "${json_items%,}" | LC_ALL=C awk '{
+    out = ""
+    while ($0 != "") {
+      if (match($0, /^([\x01-\x7f]|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf][\x80-\xbf]|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf][\x80-\xbf]|[\xf1-\xf3][\x80-\xbf][\x80-\xbf][\x80-\xbf]|\xf4[\x80-\x8f][\x80-\xbf][\x80-\xbf])+/)) {
+        out = out substr($0, 1, RLENGTH)
+        $0 = substr($0, RLENGTH + 1)
+      } else {
+        out = out "?"
+        $0 = substr($0, 2)
+      }
+    }
+    print out
+  }'
+}
+
+# report ok|info|warn|tip NAME DETAIL [HINT]: DETAIL and HINT can have more lines.
 report() {
-  local tag line first=1
+  local tag line first=1 key
+  if [ "$json" = 1 ]; then
+    line=""
+    for key in "section:$section_name" "status:$1" "name:$2" "detail:$3" "hint:${4:-}"; do
+      json_string "${key#*:}"
+      line+="\"${key%%:*}\":$json_text,"
+    done
+    json_items+="{${line%,}},"
+    return 0
+  fi
   case "$1" in
     ok) tag="${green}ok  ${reset}" ;;
     info) tag="${cyan}info${reset}" ;;
@@ -482,6 +549,7 @@ if [ -z "$pid" ]; then
   section osu
   report info "Not running" "start osu and run this again to check what it got"
   not_checked
+  finish
   exit 0
 fi
 section "osu (pid $pid)"
@@ -492,7 +560,7 @@ if [ -z "$environ" ]; then
   report info Variables "cannot read them (another user's process?)"
 else
   none="none of the launcher's"
-  set_vars="$({ grep -E '^(OSU_FRAMEWORK_(MAXIMUM_FPS|KEY_DELAY|FRAME_PACING|FRAME_PACING_MAX_SLOTS|FRAME_PACING_DEADLINE|FRAME_PACING_WAKE_UPDATE|GPU_FENCE)|ALSAFORCE_(RATE|PERIOD|BUFFER)|SDL_VIDEO_?DRIVER)=' <<<"$environ" || true; } | paste -sd' ')"
+  set_vars="$({ grep -aE '^(OSU_FRAMEWORK_(MAXIMUM_FPS|KEY_DELAY|FRAME_PACING|FRAME_PACING_MAX_SLOTS|FRAME_PACING_DEADLINE|FRAME_PACING_WAKE_UPDATE|FRAME_LOG|GPU_FENCE)|ALSAFORCE_(RATE|PERIOD|BUFFER)|SDL_VIDEO_?DRIVER)=' <<<"$environ" || true; } | paste -sd' ')"
   if grep -q '^SDL_VIDEO_DRIVER=' <<<"$environ"; then
     osu_driver="$(env_of SDL_VIDEO_DRIVER)"
   else
@@ -741,3 +809,4 @@ case "$under_gamemode" in
 esac
 
 not_checked
+finish

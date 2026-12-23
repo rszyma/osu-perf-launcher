@@ -1,5 +1,6 @@
 # Usage: osu-perf [--profile NAME] [--hold] [OSU ARGS...]
-#        osu-perf doctor [--pid PID]
+#        osu-perf doctor [--json] [--pid PID]
+#        osu-perf doctor --live [ARGS...]  (the launcher's screen starts it together with osu)
 #        osu-perf doctor --watch [--slow US] [--all]
 #
 # Shows on one screen how to build osu and its latency settings, builds osu
@@ -20,6 +21,7 @@
 #   OSU_FRAMEWORK_FRAME_PACING=1|0
 #   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
 #   OSU_FRAMEWORK_FRAME_PACING_DEADLINE=1|0
+#   OSU_FRAMEWORK_FRAME_LOG=FILE     (osu writes the times of its frames to it)
 #   OSU_PERF_LAUNCHER_GAMEMODE=1|0   (1: start osu with gamemoderun)
 #   OSU_PERF_LAUNCHER_PREFIX=COMMAND (e.g. mangohud; osu's command goes after it)
 # Without a terminal, the remembered picks are used: osu gets built with them
@@ -36,7 +38,10 @@ case "${1:-}" in
     echo "                pick the build and settings, then build and run osu;"
     echo "                each profile keeps its own picks (a new name starts with the defaults)"
     echo "       --hold   after a failure, wait for Enter before closing the terminal"
-    echo "       osu-perf doctor [--pid PID] check the system and a running osu for latency settings"
+    echo "       osu-perf doctor [--json] [--pid PID]"
+    echo "                check the system and a running osu for latency settings"
+    echo "       osu-perf doctor --live [ARGS...]"
+    echo "                show the latency and stutters of a running osu while you play"
     echo "       osu-perf doctor --watch [--slow US] [--all]"
     echo "                trace page flips during play: misses, slow kernel commits and their causes"
     exit 0
@@ -52,12 +57,17 @@ DEFAULT_PERIOD_MS=10
 DEFAULT_UPDATE_RATE=1000
 # osu-framework keeps its settings, the audio device among them, here.
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
+# The frame log of the Frame log row. osu empties it at each start.
+FRAME_LOG="${XDG_CACHE_HOME:-$HOME/.cache}/osu-perf/frames.jsonl"
 
 info() { printf 'osu-perf: %s\n' "$*" >&2; }
 die() {
   info "$*"
   exit 1
 }
+
+# A path with ~ for the home directory.
+tilde() { if [[ $1 == "$HOME"/* ]]; then echo "~${1#"$HOME"}"; else echo "$1"; fi; }
 
 have_terminal() { [ -t 0 ] && [ -t 2 ]; }
 
@@ -116,33 +126,33 @@ done < <(list_devices)
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
 BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
-RUNTIME_IDS=(video device volume rate period periods update keydelay pacing slots fresh deadline gamemode prefix)
+RUNTIME_IDS=(video device volume rate period periods update keydelay pacing slots fresh deadline framelog gamemode prefix)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="ALSA device" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
   [video]="Display protocol" [update]="Update rate" [keydelay]="Click delay" [pacing]="Frame pacing" [slots]="Frames per refresh"
-  [fresh]="Fresh input" [deadline]="Compositor deadline" [gamemode]="Gamemode" [prefix]="Command prefix"
+  [fresh]="Fresh input" [deadline]="Compositor deadline" [framelog]="Frame log" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="audio device" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [video]="display protocol" [update]="update rate" [keydelay]="click delay" [pacing]="frame pacing" [slots]="frames per refresh"
-  [fresh]="fresh input" [deadline]="compositor deadline" [gamemode]="gamemode" [prefix]="command prefix"
+  [fresh]="fresh input" [deadline]="compositor deadline" [framelog]="frame log" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
 declare -A ROW_TITLE=([volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
-  [fresh]="├ Fresh input" [deadline]="└ Compositor deadline")
+  [fresh]="├ Fresh input" [deadline]="├ Compositor deadline" [framelog]="└ Frame log")
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
 # fixes the periods (see load).
 declare -A ENV_VAR=(
   [device]=OSU_PERF_LAUNCHER_CARD [volume]=OSU_PERF_LAUNCHER_VOLUME [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
   [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [keydelay]=OSU_FRAMEWORK_KEY_DELAY [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [deadline]=OSU_FRAMEWORK_FRAME_PACING_DEADLINE
-  [fresh]=OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE
+  [fresh]=OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE [framelog]=OSU_FRAMEWORK_FRAME_LOG
   [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE [prefix]=OSU_PERF_LAUNCHER_PREFIX
 )
 # The files of the remembered picks.
@@ -151,7 +161,7 @@ declare -A FILE=(
   [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
   [device]=soundcard [volume]=volume [rate]=rate [period]=period [periods]=periods
   [video]=display-protocol [update]=update-rate [keydelay]=click-delay [pacing]=frame-pacing [slots]=pacing-slots
-  [fresh]=pacing-fresh-input [deadline]=pacing-deadline [gamemode]=gamemode [prefix]=command-prefix
+  [fresh]=pacing-fresh-input [deadline]=pacing-deadline [framelog]=frame-log [gamemode]=gamemode [prefix]=command-prefix
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
@@ -272,6 +282,11 @@ to find the deadline, or to follow it when the compositor changes it.
 Only niri with the xx_presentation_deadline_v1 patch reports its deadline so far: an experimental protocol,
 until the content_update_deadline event (wayland-protocols merge request 454) is part of Wayland.
 Other compositors ignore it, and the pacer works as with it off."
+  [framelog]="osu writes down when each frame was updated, drawn and shown, in $(tilde "$FRAME_LOG").
+\`osu-perf doctor --live\` reads it while you play. With it off, the live panel cannot tell the parts of osu apart.
+
+The file grows by about 100 MB per hour at 180 Hz. osu empties it at each start, so only the last session stays.
+Needs an osu-framework source with OSU_FRAMEWORK_FRAME_LOG; others ignore it."
   [gamemode]="gamemoded applies the settings of its config while osu runs, for example the CPU governor.
 Its renice and ioprio settings also apply to osu.
 
@@ -298,7 +313,7 @@ check() {
     video) [[ $v == wayland || $v == x11 ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
     volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
-    pacing | fresh | deadline | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
+    pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
     keydelay) [[ $v =~ ^(0|[1-9][0-9]?)$ ]] && [ "$v" -le 20 ] ;;
     prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
@@ -331,7 +346,7 @@ visible() {
     # Settings of the patched osu-framework: only the patched build gets them.
     update | keydelay) reads_framework_settings ;;
     pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
-    slots | fresh | deadline) reads_framework_settings && [ "$(video)" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
+    slots | fresh | deadline | framelog) reads_framework_settings && [ "$(video)" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
     gamemode) [ -z "$(no_gamemode)" ] ;;
     *) true ;;
   esac
@@ -351,7 +366,7 @@ unused_because() {
     pacing)
       if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
       ;;
-    slots | fresh | deadline)
+    slots | fresh | deadline | framelog)
       if ! reads_framework_settings; then
         echo "only for the patched osu"
       elif [ "$(video)" = x11 ]; then
@@ -427,6 +442,7 @@ load() {
     if [ -n "$v" ]; then
       [ "$id" != device ] || [ "$v" = skip ] || [[ $v == *,* ]] || v="$v,0"
       [ "$id" != prefix ] || v="cmd:$v"
+      [ "$id" != framelog ] || v=1 # the variable is the path of the log
       if [ "$id" != device ] && ! check "$id" "$v"; then
         [ "$id" != video ] || die "$var=$v is not wayland or x11"
         [ "$id" != prefix ] || die "$var has no command"
@@ -471,6 +487,8 @@ load() {
         ;;
       # Unset, the patched osu-framework turns it on.
       pacing) if have_terminal; then VAL[$id]=1; else VAL[$id]=""; fi ;;
+      # It writes about 100 MB per hour at 180 Hz.
+      framelog) VAL[$id]=0 ;;
       # Its default config can pin osu to a few cores (pin_cores).
       gamemode) VAL[$id]=0 ;;
       # Most cards need at least 2.
@@ -514,9 +532,6 @@ ms() {
   printf '%d.%02d ms' "$((cms / 100))" "$((cms % 100))"
 }
 
-# A path with ~ for the home directory.
-tilde() { if [[ $1 == "$HOME"/* ]]; then echo "~${1#"$HOME"}"; else echo "$1"; fi; }
-
 # How the screen shows value V: "on" and "off" for 1 and 0, short paths.
 label() {
   case "$1:$2" in
@@ -538,8 +553,8 @@ label() {
       ;;
     *_src:tree:*) echo "$(tilde "${2#tree:}") (working tree)" ;;
     *_src:ref:*) echo "${2#ref:}" ;;
-    pacing:1 | fresh:1 | deadline:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
-    pacing:0 | fresh:0 | deadline:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
+    pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
+    pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
     # Unset shows osu's own value, which it then uses.
     rate:unset) echo "$DEFAULT_RATE Hz" ;;
     period:unset) echo "$DEFAULT_PERIOD_MS ms" ;;
@@ -584,6 +599,7 @@ about() {
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     fresh) echo "lower and more even input latency, by up to one game update" ;;
     deadline) echo "fewer late frames, with a compositor that tells its deadline (so far only a patched niri)" ;;
+    framelog) echo "lets \`osu-perf doctor --live\` show which part of osu a stutter comes from" ;;
     gamemode) echo "runs osu with gamemode, which applies its performance settings while osu runs" ;;
     prefix) echo "a command to start osu with, e.g. mangohud or taskset" ;;
   esac
@@ -681,6 +697,8 @@ describe() {
       fi
       ;;
     deadline:*) echo "find the deadline from late frames" ;;
+    framelog:1) echo "write the times of each frame to $(tilde "$FRAME_LOG") (about 100 MB per hour at 180 Hz)" ;;
+    framelog:*) echo "write no frame log" ;;
     gamemode:1) echo "start osu with gamemoderun" ;;
     gamemode:*) echo "start osu without it" ;;
     prefix:none) echo "start osu without a command before it" ;;
@@ -717,7 +735,7 @@ choices() {
       check device "${VAL[device]}" || echo "${VAL[device]}"
       echo skip
       ;;
-    pacing | fresh | deadline | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
+    pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
     volume)
       # Right makes it louder. A typed-in value takes its place among the others.
       echo desktop
@@ -1118,6 +1136,7 @@ profile_menu() {
 
 STATUS=""
 NO_SAVE="" # set when the picks are for this launch only
+LIVE_VIEW="" # set when the live view shows here while osu runs
 
 # choose HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (a KEY).
 # Fails on Esc. The cursor starts on the item with the key AT.
@@ -1427,6 +1446,8 @@ main_menu() {
     elif [ "$at" = launch_unsaved ]; then
       at=launch
     fi
+    args+=("▶ Launch with live view: play, then see here what made osu stutter" launch_live)
+    args+=("$(printf "%-21s %s" "  Doctor" "checks the system and a running osu for latency settings")" doctor)
     if [ -s "$errors" ]; then
       STATUS="$(warn "$(head -n 1 "$errors")")"
       : >"$errors"
@@ -1459,19 +1480,26 @@ main_menu() {
     MENU_POLL=""
     at="$PICKED"
     case "$ACTION:$PICKED" in
-      enter:launch | enter:launch_unsaved)
-        [ "$PICKED" = launch ] || NO_SAVE=1
+      enter:launch | enter:launch_unsaved | enter:launch_live)
+        [ "$PICKED" != launch_unsaved ] || NO_SAVE=1
+        [ "$PICKED" != launch_live ] || LIVE_VIEW=1
         problem="$(problems)"
         if [ -z "$problem" ]; then
           menu_erase
           rm -f "$errors"
           return 0
         fi
-        STATUS="$problem" NO_SAVE=""
+        STATUS="$problem" NO_SAVE="" LIVE_VIEW=""
+        ;;
+      enter:doctor)
+        menu_erase
+        "$DOCTOR" || true
+        printf "\nPress Enter to go back to the launcher.\n" >&2
+        read -r _ || true
         ;;
       enter:profile) profile_menu ;;
       save:*) save_picks ;;
-      refresh:* | left:launch* | right:launch* | left:profile | right:profile | del:*) ;;
+      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.
         if ! visible "$PICKED"; then
@@ -2154,6 +2182,18 @@ for id in rate period video update keydelay pacing slots fresh deadline; do
     unset "${ENV_VAR[$id]}"
   fi
 done
+# The variable is a path, not the row's 1 or 0.
+if ! lock framelog >/dev/null; then
+  unset OSU_FRAMEWORK_FRAME_LOG
+  # The live view needs it for the steps of osu.
+  if visible framelog && [ "${VAL[framelog]}$LIVE_VIEW" != 0 ]; then
+    if mkdir -p "${FRAME_LOG%/*}"; then
+      export OSU_FRAMEWORK_FRAME_LOG="$FRAME_LOG"
+    else
+      info "no frame log: cannot create $(tilde "${FRAME_LOG%/*}")"
+    fi
+  fi
+fi
 # The buffer: whole periods of the period which alsaforce forces.
 if [ -z "${FIXED[periods]:-}" ]; then
   if [ -n "${ALSAFORCE_PERIOD:-}" ]; then
@@ -2185,6 +2225,7 @@ fi
 [ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
 [ "${OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE:-}" != 1 ] || info "a game update runs right before each shown frame"
 [ "${OSU_FRAMEWORK_FRAME_PACING_DEADLINE:-}" != 1 ] || info "frame pacing uses the compositor's deadline if it reports one"
+[ -z "${OSU_FRAMEWORK_FRAME_LOG:-}" ] || info "osu writes its frame log to $(tilde "$OSU_FRAMEWORK_FRAME_LOG")"
 
 run=("$ALSAFORCE" -- "$OSU_BIN" "$@")
 if [ "${VAL[gamemode]}" = 1 ] && visible gamemode; then
@@ -2196,12 +2237,34 @@ if [ "${VAL[prefix]}" != none ]; then
   run=("$BASH" -c "${VAL[prefix]#cmd:} \"\$@\"" osu-perf-prefix "${run[@]}")
 fi
 
+# The live view takes over this terminal, so osu's output goes to a file. It starts before osu,
+# which would hide the prompt for sudo's password.
+live="" osu_log=""
+if [ -n "$LIVE_VIEW" ]; then
+  ready="$(mktemp)"
+  env --default-signal=INT,QUIT "$DOCTOR" --live --ready "$ready" <&0 &
+  live=$!
+  while [ ! -s "$ready" ] && kill -0 "$live" 2>/dev/null; do sleep 0.1; done
+  if [ -s "$ready" ]; then
+    osu_log="${FRAME_LOG%/*}/osu-output.log"
+    mkdir -p "${osu_log%/*}" && : >"$osu_log" || osu_log=/dev/null
+  else
+    live=""
+    info "starting osu without the live view"
+  fi
+  rm -f "$ready"
+fi
+
 # Bash runs a trap only after a foreground command ends. `wait` returns at
 # once on a trapped signal, so the signal goes on to the game and the loop
 # waits until the game is gone before the EXIT trap gives the card back.
 # A non-interactive bash starts background commands with SIGINT and SIGQUIT
 # ignored, and the game would inherit that, so restore their default first.
-env --default-signal=INT,QUIT "${run[@]}" &
+if [ -n "$live" ]; then
+  env --default-signal=INT,QUIT "${run[@]}" >>"$osu_log" 2>&1 </dev/null &
+else
+  env --default-signal=INT,QUIT "${run[@]}" &
+fi
 child=$!
 trap 'kill -INT "$child" 2>/dev/null || true' INT
 trap 'kill -TERM "$child" 2>/dev/null || true' TERM HUP
@@ -2210,4 +2273,15 @@ while kill -0 "$child" 2>/dev/null; do
 done
 status=0
 wait "$child" || status=$?
+if [ -n "$live" ]; then
+  # The card is free while the user still looks at the panel.
+  give_card_back 2>>"$osu_log"
+  while kill -0 "$live" 2>/dev/null; do
+    wait "$live" || true
+  done
+  if [ "$status" != 0 ]; then
+    info "the end of osu's output, from $(tilde "$osu_log"):"
+    tail -n 15 "$osu_log" >&2 || true
+  fi
+fi
 exit "$status"

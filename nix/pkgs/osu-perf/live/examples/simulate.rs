@@ -1,0 +1,256 @@
+//! Prints a recording of a made-up session, to try the panel without a game:
+//! `cargo run --example simulate -- mixed | cargo run`
+
+use std::fmt::Write;
+
+/// What happens in a second.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Second {
+    Good,
+    /// Another window has the focus.
+    Away,
+    SlowGpu,
+    SlowCpu,
+    Freeze,
+    /// The display shows one frame a refresh late.
+    Display,
+    /// niri renders too long once.
+    Niri,
+    /// The GPU takes longer than a refresh for each frame.
+    Overloaded,
+}
+
+pub struct Simulation {
+    pub refresh_us: u64,
+    /// Whether osu! writes its log.
+    pub log: bool,
+    pub app: &'static str,
+    /// Whether the app draws only each second refresh.
+    pub half_rate: bool,
+}
+
+impl Default for Simulation {
+    fn default() -> Self {
+        Self {
+            refresh_us: 5556,
+            log: true,
+            app: "osu!",
+            half_rate: false,
+        }
+    }
+}
+
+struct Random(u64);
+
+impl Random {
+    /// A number from 0 to `max`.
+    fn up_to(&mut self, max: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % (max + 1)
+    }
+}
+
+impl Simulation {
+    /// The lines of the recording.
+    pub fn run(&self, seconds: &[Second]) -> String {
+        const START: u64 = 1_000_000_000;
+        const BUDGET: u64 = 1120;
+        let refresh = self.refresh_us;
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        let mut out = String::new();
+        if self.log {
+            out.push_str("{\"version\":1,\"pid\":7,\"unit\":\"ns\",\"monotonic\":1,\"unix\":1}\n");
+        }
+
+        let mut number = 0;
+        let mut commits = 0;
+        let mut vblank = START;
+        // The time until which the GPU and the update thread are busy.
+        let mut busy = 0;
+        for (i, second) in seconds.iter().enumerate() {
+            let end = START + (i as u64 + 1) * 1_000_000;
+            let mut niri = String::new();
+            let mut osu = String::new();
+            let mut presses = String::new();
+            let mut in_second = 0;
+            while vblank + refresh < end {
+                vblank += refresh;
+                in_second += 1;
+                let start = vblank - BUDGET;
+                let queued = start + 100 + random.up_to(20);
+                if *second == Second::Away {
+                    if in_second % 30 == 0 {
+                        frame(
+                            &mut niri,
+                            &mut number,
+                            2,
+                            Some(start - 500),
+                            start,
+                            queued,
+                            vblank,
+                        );
+                    }
+                    continue;
+                }
+                if self.half_rate && in_second % 2 == 0 {
+                    continue;
+                }
+                if *second == Second::Freeze && (60..83).contains(&in_second) {
+                    continue;
+                }
+
+                let (mut update, mut draw, mut gpu) = (
+                    100 + random.up_to(30),
+                    130 + random.up_to(40),
+                    1500 + random.up_to(200),
+                );
+                match second {
+                    Second::SlowGpu if in_second % 12 == 0 => gpu = 6000 + random.up_to(500),
+                    Second::SlowCpu if in_second % 40 == 0 => update = 4200,
+                    Second::Overloaded => gpu = 6900 + random.up_to(900),
+                    _ => {}
+                }
+                draw += update / 50;
+                // The pacer starts the frame so that it is normally ready a bit before niri.
+                let planned = start - 700 - 1950;
+                let started = planned.max(busy);
+                let swap = started + update + 20 + draw;
+                let ready = swap + gpu;
+                busy = if *second == Second::Overloaded {
+                    ready - 300
+                } else {
+                    0
+                };
+                commits += 1;
+                let (mut start, mut queued, mut shown) = (start, queued, vblank);
+                while ready > start {
+                    start += refresh;
+                    queued += refresh;
+                    shown += refresh;
+                }
+                match second {
+                    Second::Niri if in_second == 90 => {
+                        // Rendered too long, so it shows at the next VBlank.
+                        queued = start + 3400;
+                        shown += refresh;
+                    }
+                    Second::Display if in_second == 90 => shown += refresh,
+                    _ => {}
+                }
+                if shown > vblank {
+                    // The old frame stays, so the next refresh is this frame's.
+                    in_second += (shown - vblank) / refresh;
+                    vblank = shown;
+                }
+                frame(&mut niri, &mut number, 1, Some(ready), start, queued, shown);
+                let _ = write!(
+                    osu,
+                    "{{\"update\":{},\"update_end\":{},\"draw\":{},\"swap\":{},\"gpu\":{},\"shown\":{},\"primary\":true}},",
+                    started * 1000,
+                    (started + update) * 1000,
+                    (started + 10) * 1000,
+                    swap * 1000,
+                    ready * 1000,
+                    shown * 1000,
+                );
+                if in_second % 45 == 0 {
+                    let arrived = started - 1000 - random.up_to(250);
+                    let _ = write!(
+                        presses,
+                        "{{\"arrived\":{},\"update\":{}}},",
+                        arrived * 1000,
+                        started * 1000
+                    );
+                }
+            }
+
+            let away = *second == Second::Away;
+            let (window, app) = if away { (2, "foot") } else { (1, self.app) };
+            let _ = writeln!(
+                out,
+                "{{\"HDMI-A-2\":{{\"adaptive\":true,\"refresh_interval_us\":{refresh},\"vrr\":false,\"vrr_fixed\":false,\"budget_us\":{BUDGET},\"headroom_us\":800,\"recent_frames\":[{}],\"content_commits\":{commits},\"focused_window\":{{\"id\":{window},\"app_id\":\"{app}\"}},\"monotonic_us\":{end},\"unix_us\":{}}}}}",
+                niri.trim_end_matches(','),
+                1_798_000_000_000_000 + end,
+            );
+            if !away {
+                let gpu = if *second == Second::SlowGpu {
+                    800
+                } else {
+                    2700
+                };
+                let _ = writeln!(
+                    out,
+                    "{{\"clocks\":{{\"monotonic_us\":{},\"cpu_mhz\":5200,\"cpu_driver\":\"amd-pstate-epp\",\"governor\":\"powersave\",\"energy_preference\":\"balance_power\",\"gpu_mhz\":{gpu},\"gpu_level\":\"auto\",\"click_delay_ms\":1.0}}}}",
+                    end - 400_000
+                );
+            }
+            if self.log && !away {
+                let made = in_second * 2;
+                let _ = writeln!(
+                    out,
+                    "{{\"time\":{},\"made\":{made},\"discarded\":0,\"dropped\":0,\"frames\":[{}],\"presses\":[{}]}}",
+                    (end + 300_000) * 1000,
+                    osu.trim_end_matches(','),
+                    presses.trim_end_matches(','),
+                );
+            }
+        }
+        out.push_str("[{\"section\":\"System\",\"status\":\"warn\",\"name\":\"CPU clocks\",\"detail\":\"\",\"hint\":\"while osu runs: echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor\"},{\"section\":\"System\",\"status\":\"info\",\"name\":\"GPU clocks\",\"detail\":\"\",\"hint\":\"while osu runs: echo high | sudo tee /sys/class/drm/card1/device/power_dpm_force_performance_level\"}]\n");
+        out
+    }
+}
+
+fn frame(
+    out: &mut String,
+    number: &mut u64,
+    window: u64,
+    ready: Option<u64>,
+    started: u64,
+    queued: u64,
+    shown: u64,
+) {
+    *number += 1;
+    let ready = ready.map_or("null".to_owned(), |ready| ready.to_string());
+    let _ = write!(
+        out,
+        "{{\"number\":{number},\"window_id\":{window},\"ready_us\":{ready},\"started_us\":{started},\"queued_us\":{queued},\"shown_us\":{shown},\"delayed\":true,\"direct_scanout\":true}},"
+    );
+}
+
+/// A session with this story.
+pub fn story(name: &str) -> Vec<Second> {
+    use Second::*;
+    let good = |n: usize| vec![Good; n];
+    match name {
+        "smooth" => good(60),
+        "overloaded" => vec![Overloaded; 60],
+        // More than two hours, longer than the panel keeps each frame.
+        "long" => story("mixed").repeat(60),
+        "freeze" => [good(20), vec![Freeze], good(20)].concat(),
+        _ => [
+            good(40),
+            vec![Away; 12],
+            good(15),
+            vec![SlowGpu; 6],
+            good(10),
+            vec![Niri],
+            good(12),
+            vec![SlowCpu; 2],
+            good(8),
+            vec![Freeze],
+            good(9),
+            vec![Display],
+            good(14),
+            vec![Away; 3],
+        ]
+        .concat(),
+    }
+}
+
+#[allow(dead_code)]
+fn main() {
+    let name = std::env::args().nth(1).unwrap_or_default();
+    print!("{}", Simulation::default().run(&story(&name)));
+}
