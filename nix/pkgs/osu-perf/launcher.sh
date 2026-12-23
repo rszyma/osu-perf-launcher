@@ -1590,6 +1590,36 @@ system_nixpkgs() {
   [ "$SYSTEM_NIXPKGS" = yes ]
 }
 
+# The version of PACKAGE (glibc or gcc) which the system's Mesa was built with, from its search path
+# for libraries. Empty if there is none.
+driver_version() {
+  local store="/nix/store"
+  { cat /run/opengl-driver/lib/{libEGL_mesa.so.0,libgallium-*.so} 2>/dev/null || true; } |
+    grep -aoE "$store/[a-z0-9]{32}-$1-[0-9]+(\.[0-9]+)+" | sed "s/.*-$1-//" | sort -Vu | tail -n 1
+}
+
+# Sets NEEDS_SYSTEM to why osu has to be built with the system's nixpkgs, or to "" if the locked one
+# works. On NixOS osu loads the system's Mesa from /run/opengl-driver, which needs a glibc and a
+# libstdc++ at least as new as its own. With older ones, EGL fails. Checked once.
+needs_system_nixpkgs() {
+  local package locked driver
+  if [ -z "${NEEDS_SYSTEM+x}" ]; then
+    NEEDS_SYSTEM=""
+    system_nixpkgs || return 1
+    for package in glibc gcc; do
+      if [ "$package" = glibc ]; then locked="$LOCKED_GLIBC"; else locked="$LOCKED_GCC"; fi
+      driver="$(driver_version "$package")" || driver=""
+      if [ -z "$locked" ] || [ -z "$driver" ]; then
+        NEEDS_SYSTEM="cannot tell whether the graphics driver works with the locked one"
+      elif [ "$(printf '%s\n' "$locked" "$driver" | sort -V | tail -n 1)" != "$locked" ]; then
+        NEEDS_SYSTEM="the graphics driver needs $package $driver, the locked nixpkgs has $locked"
+        break
+      fi
+    done
+  fi
+  [ -n "$NEEDS_SYSTEM" ]
+}
+
 # The fixes picked for the patched Mesa, as in the names of its flake outputs.
 mesa_fixes() {
   case "${VAL[mesa_trim]}${VAL[mesa_scanout]}" in
@@ -1605,10 +1635,8 @@ build_args() {
   local ref
   RECIPES="$SELF_FLAKE"
   INSTALLABLES=() OVERRIDES=()
-  # On NixOS osu loads the system's Mesa from /run/opengl-driver, which needs a glibc at least as
-  # new as the system's. Built from a locked nixpkgs older than the system, EGL fails. So use
-  # the system's nixpkgs when the registry knows it; elsewhere keep the lock.
-  ! system_nixpkgs || OVERRIDES+=(--override-input nixpkgs nixpkgs)
+  # The locked nixpkgs changes rarely, so osu is not rebuilt after each update of the system.
+  ! needs_system_nixpkgs || OVERRIDES+=(--override-input nixpkgs nixpkgs)
   case "${VAL[osu]}" in
     source)
       INSTALLABLES+=("$RECIPES#osu-source^out")
@@ -1872,6 +1900,7 @@ build() {
 
   mkdir -p "$STATE"
   local cmd=(nix build --print-out-paths --no-link "${INSTALLABLES[@]}" "${OVERRIDES[@]}")
+  [ -z "${NEEDS_SYSTEM:-}" ] || info "with the system's nixpkgs: $NEEDS_SYSTEM"
   info "building: ${cmd[*]}"
   if have_terminal; then
     out="$("${cmd[@]}")" || die "the build failed"

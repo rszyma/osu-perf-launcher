@@ -24,6 +24,19 @@
         inherit system;
         config.allowUnfreePredicate = pkg: inputs.nixpkgs.lib.getName pkg == "osu-lazer";
       };
+      # The glibc and the gcc of the nixpkgs in flake.lock, or null when another one is used instead.
+      lockedVersions =
+        let
+          lock = (builtins.fromJSON (builtins.readFile ./flake.lock)).nodes;
+          isLocked = inputs.nixpkgs.narHash == lock.${lock.root.inputs.nixpkgs}.locked.narHash;
+        in
+        if isLocked then
+          {
+            glibc = pkgs.glibc.version;
+            gcc = pkgs.stdenv.cc.cc.version;
+          }
+        else
+          null;
       # Mesa from the pinned nixpkgs with the picked fixes:
       # mesa-fix-<trim-scanout|trim|scanout|none>. "none" is stock Mesa of the same version, the
       # baseline to measure the fixes against. Each takes 5 to 20 minutes to compile.
@@ -58,6 +71,7 @@
         osu-perf = pkgs.callPackage ./nix/pkgs/osu-perf/package.nix {
           inherit (inputs.alsaforce.packages.${system}) alsaforce;
           flake = "path:${self}";
+          inherit lockedVersions;
         };
         doctor = self.packages.${system}.osu-perf.doctor;
 

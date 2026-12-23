@@ -26,6 +26,8 @@
   alsaforce,
   # The flake that builds osu, by default the one this package comes from.
   flake,
+  # The glibc and the gcc that this flake builds osu with, if they are known.
+  lockedVersions ? null,
 }:
 let
   live = callPackage ./live/package.nix { };
@@ -67,6 +69,8 @@ let
       ALSAFORCE=${lib.getExe alsaforce}
       DOCTOR=${lib.getExe doctor}
       SELF_FLAKE=${lib.escapeShellArg flake}
+      LOCKED_GLIBC=${lib.escapeShellArg (lockedVersions.glibc or "")}
+      LOCKED_GCC=${lib.escapeShellArg (lockedVersions.gcc or "")}
     ''
     + builtins.readFile ./launcher.sh;
   };
