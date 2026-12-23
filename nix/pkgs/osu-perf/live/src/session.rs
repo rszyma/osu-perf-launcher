@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use crate::input::{Check, Clocks, Input, LateFrame, NiriFrame, NiriOutput, OsuFrame, OsuLine};
+use crate::input::{
+    Check, Clocks, Input, LateFrame, NiriFrame, NiriOutput, OsuFrame, OsuLine, SoundBuffer,
+};
 use crate::view::{plural, thousands};
 
 /// The steps of a frame, from the start of its update to the screen.
@@ -378,6 +380,17 @@ impl WallClock {
     }
 }
 
+/// The sound buffer in all samples.
+#[derive(Debug, Clone, Default)]
+pub struct SoundSummary {
+    /// The newest sample.
+    pub buffer: SoundBuffer,
+    /// The least that was left, in milliseconds.
+    pub left: f32,
+    /// In how many seconds it ran out.
+    pub ran_out: u32,
+}
+
 /// The output which shows the game.
 #[derive(Debug, Clone, Default)]
 pub struct Output {
@@ -542,7 +555,11 @@ impl Session {
         if results.is_empty() {
             return results;
         }
-        let measured = [self.check_scanout(), self.check_hit_sounds()];
+        let measured = [
+            self.check_scanout(),
+            self.check_sound(),
+            self.check_hit_sounds(),
+        ];
         let measured: Vec<Check> = measured.into_iter().flatten().collect();
         results.retain(|check| {
             check.status != "tip" || measured.iter().all(|result| result.name != check.name)
@@ -573,6 +590,50 @@ impl Session {
         let bad = composited * 100 > frames;
         let hint = "something was over osu!, such as a notification, or osu! was not in fullscreen; the row \"composited\" of the chart shows when";
         Some(result("Compositor", bad, detail, hint))
+    }
+
+    /// How the sound card played in maps, or outside of them if there was none.
+    pub fn sound(&self) -> Option<SoundSummary> {
+        let of = |seconds: &[Second]| {
+            let samples = seconds
+                .iter()
+                .filter_map(|s| s.clocks.as_ref()?.sound.as_ref());
+            let mut summary: Option<SoundSummary> = None;
+            for sound in samples {
+                let left = sound.ms(sound.left).max(0.);
+                let summary = summary.get_or_insert_with(|| SoundSummary {
+                    left,
+                    ..SoundSummary::default()
+                });
+                summary.left = summary.left.min(left);
+                summary.ran_out += u32::from(sound.ran_out());
+                summary.buffer = sound.clone();
+            }
+            summary
+        };
+        of(&self.seconds).or_else(|| of(&self.outside_seconds))
+    }
+
+    fn check_sound(&self) -> Option<Check> {
+        let sound = self.sound()?;
+        let whose = if sound.buffer.shared {
+            "the sound server's buffer"
+        } else {
+            "the buffer"
+        };
+        let size = sound.buffer.ms(sound.buffer.buffer.into());
+        let detail = match sound.ran_out {
+            0 => format!(
+                "it never ran out, at least {:.2} ms were left in {whose} of {size:.2} ms",
+                sound.left
+            ),
+            n => format!(
+                "{whose} of {size:.2} ms ran out in {}, which can crackle",
+                plural(n, "second")
+            ),
+        };
+        let hint = "pick a larger ALSA buffer or ALSA period size in the launcher; the row \"no sound\" of the chart shows when";
+        Some(result("Sound", sound.ran_out > 0, detail, hint))
     }
 
     fn check_hit_sounds(&self) -> Option<Check> {
@@ -1389,25 +1450,34 @@ mod tests {
             statuses,
             [
                 ("Compositor", "ok"),
+                ("Sound", "ok"),
                 ("Hit sounds", "ok"),
                 ("Display", "tip")
             ]
         );
 
         let late = recording.replace("\"start\":180000", "\"start\":12000000");
-        let (_, status, detail) = &results(&late)[1];
+        let (_, status, detail) = &results(&late)[2];
         assert_eq!(status, "warn");
         assert!(detail.contains("soft-hitnormal") && !detail.contains("soft-hitwhistle"));
 
         let composited = recording.replace("\"direct_scanout\":true", "\"direct_scanout\":false");
         assert_eq!(results(&composited)[0].1, "warn");
 
+        let sound = play(&recording).sound().unwrap();
+        assert_eq!(((sound.left * 100.).round(), sound.ran_out), (85., 0));
+        // It ran out two times.
+        let crackles = recording.replacen("\"restarted\":false", "\"restarted\":true", 3);
+        let crackles = crackles.replacen("\"restarted\":true", "\"restarted\":false", 1);
+        assert_eq!(play(&crackles).sound().unwrap().ran_out, 2);
+        assert_eq!(results(&crackles)[1].1, "warn");
+
         // osu! does not measure them without its log.
         let simulation = Simulation {
             log: false,
             ..Simulation::default()
         };
-        assert_eq!(results(&simulation.run(&story("smooth")))[1].1, "tip");
+        assert_eq!(results(&simulation.run(&story("smooth")))[2].1, "tip");
     }
 
     #[test]

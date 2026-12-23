@@ -212,7 +212,7 @@ impl Simulation {
                 let temperature = if *second == Second::SlowCpu { 94 } else { 72 };
                 let _ = writeln!(
                     out,
-                    "{{\"clocks\":{{\"monotonic_us\":{},\"cpu_mhz\":5200,\"cpu_driver\":\"amd-pstate-epp\",\"governor\":\"powersave\",\"energy_preference\":\"balance_power\",\"gpu_mhz\":{gpu},\"gpu_memory_mhz\":2400,\"cpu_temperature\":{temperature},\"gpu_temperature\":61,\"gpu_level\":\"auto\",\"click_delay_ms\":1.0}}}}",
+                    "{{\"clocks\":{{\"monotonic_us\":{},\"cpu_mhz\":5200,\"cpu_driver\":\"amd-pstate-epp\",\"governor\":\"powersave\",\"energy_preference\":\"balance_power\",\"gpu_mhz\":{gpu},\"gpu_memory_mhz\":2400,\"cpu_temperature\":{temperature},\"gpu_temperature\":61,\"gpu_level\":\"auto\",\"click_delay_ms\":1.0,\"sound\":{{\"card\":1,\"device\":0,\"shared\":false,\"rate\":48000,\"period\":64,\"buffer\":128,\"left\":41,\"restarted\":false}}}}}}",
                     end - 400_000
                 );
             }

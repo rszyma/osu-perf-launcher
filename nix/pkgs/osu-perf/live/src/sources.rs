@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::Event;
-use crate::input::Clocks;
+use crate::input::{Clocks, SoundBuffer};
 
 /// Starts `niri msg`, which prints a line per second. Its errors come as lines too.
 ///
@@ -131,13 +131,21 @@ pub fn sample_clocks(focused: Arc<AtomicBool>, events: Sender<Event>) {
     thread::spawn(move || {
         let gpu = find_gpu();
         let mut pid = None;
+        let mut sound = SoundProbe::default();
         for shift in (0..8).cycle() {
             thread::sleep(Duration::from_millis(1000 + 3 * shift));
             if !focused.load(Ordering::Relaxed) {
+                sound = SoundProbe::default();
                 continue;
             }
             pid = pid.filter(|pid| is_osu(*pid)).or_else(find_osu);
-            let line = read_clocks(pid, gpu.as_deref()).to_line();
+            let clocks = Clocks {
+                sound: sound.sample(Path::new("/proc/asound"), |card, device, thread| {
+                    pid.is_some_and(|pid| plays_on(pid, card, device, thread))
+                }),
+                ..read_clocks(pid, gpu.as_deref())
+            };
+            let line = clocks.to_line();
             if events.send(Event::Line(line)).is_err() {
                 return;
             }
@@ -196,7 +204,113 @@ fn read_clocks(pid: Option<u32>, gpu: Option<&Path>) -> Clocks {
         gpu_temperature: gpu.and_then(|gpu| temperature_in(&gpu.join("device/hwmon"), |_| true)),
         gpu_level,
         click_delay_ms: pid.and_then(click_delay),
+        sound: None,
     }
+}
+
+/// Follows the sound card which plays.
+#[derive(Default)]
+struct SoundProbe {
+    /// The card and device of the last sample, and when their sound started.
+    last: Option<(u32, u32, String)>,
+}
+
+impl SoundProbe {
+    /// None the first time, as the kernel tells the least that was left since the last time someone
+    /// asked. `is_game` gets a card, a device and the thread which opened it.
+    fn sample(
+        &mut self,
+        root: &Path,
+        is_game: impl Fn(u32, u32, u32) -> bool,
+    ) -> Option<SoundBuffer> {
+        let mut playing = playing_devices(root, is_game);
+        // Without an own card, osu! plays through the sound server.
+        playing.sort_by_key(|(sound, _)| (sound.shared, sound.card, sound.device));
+        let Some((mut sound, started)) = playing.into_iter().next() else {
+            self.last = None;
+            return None;
+        };
+        let now = (sound.card, sound.device, started);
+        let last = self.last.replace(now.clone())?;
+        if (last.0, last.1) != (now.0, now.1) {
+            return None;
+        }
+        sound.restarted = last.2 != now.2;
+        Some(sound)
+    }
+}
+
+fn playing_devices(
+    root: &Path,
+    is_game: impl Fn(u32, u32, u32) -> bool,
+) -> Vec<(SoundBuffer, String)> {
+    // There are also links to the cards, with their names.
+    let numbered = |dir: &Path, before: &str, after: &str| -> Vec<(u32, PathBuf)> {
+        let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+        entries
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let number = name.strip_prefix(before)?.strip_suffix(after)?;
+                Some((number.parse().ok()?, entry.path()))
+            })
+            .collect()
+    };
+    let mut playing = Vec::new();
+    for (card, path) in numbered(root, "card", "") {
+        for (device, path) in numbered(&path, "pcm", "p") {
+            for (_, path) in numbered(&path, "sub", "") {
+                let (Some(status), Some(params)) =
+                    (read(&path.join("status")), read(&path.join("hw_params")))
+                else {
+                    continue;
+                };
+                let field = |text: &str, name: &str| {
+                    text.lines().find_map(|line| {
+                        let (field, value) = line.split_once(':')?;
+                        (field.trim() == name).then(|| value.trim().to_owned())
+                    })
+                };
+                let number = |text: &str, name: &str| -> Option<u32> {
+                    field(text, name)?.split(' ').next()?.parse().ok()
+                };
+                if !matches!(field(&status, "state").as_deref(), Some("RUNNING" | "XRUN")) {
+                    continue;
+                }
+                let sound = || {
+                    let buffer = number(&params, "buffer_size")?;
+                    let free: i64 = field(&status, "avail_max")?.parse().ok()?;
+                    let thread = number(&status, "owner_pid").unwrap_or(0);
+                    let sound = SoundBuffer {
+                        card,
+                        device,
+                        shared: !is_game(card, device, thread),
+                        rate: number(&params, "rate")?,
+                        period: number(&params, "period_size")?,
+                        buffer,
+                        left: i64::from(buffer) - free,
+                        restarted: false,
+                    };
+                    Some((sound, field(&status, "trigger_time")?))
+                };
+                playing.extend(sound());
+            }
+        }
+    }
+    playing
+}
+
+/// Whether the process has this sound card open.
+fn plays_on(pid: u32, card: u32, device: u32, thread: u32) -> bool {
+    if Path::new(&format!("/proc/{pid}/task/{thread}")).exists() {
+        return true;
+    }
+    let file = PathBuf::from(format!("/dev/snd/pcmC{card}D{device}p"));
+    let files = fs::read_dir(format!("/proc/{pid}/fd"))
+        .into_iter()
+        .flatten();
+    files
+        .flatten()
+        .any(|entry| fs::read_link(entry.path()).is_ok_and(|link| link == file))
 }
 
 /// Whether the computer runs from its battery, if it has one.
@@ -386,6 +500,47 @@ mod tests {
         assert_eq!(on_battery(&root), Some(false));
         supply("BAT0", &[("status", "Discharging")]);
         assert_eq!(on_battery(&root), Some(true));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn follows_the_sound_card() {
+        let root = std::env::temp_dir().join(format!("osu-perf-sound-{}", std::process::id()));
+        let play = |place: &str, state: &str, thread: u32, started: &str, free: u32| {
+            let sub = root.join(place).join("sub0");
+            fs::create_dir_all(&sub).unwrap();
+            let params = "access: MMAP_INTERLEAVED\nformat: S32_LE\nsubformat: STD\nchannels: 2\nrate: 44100 (44100/1)\nperiod_size: 64\nbuffer_size: 128\n";
+            fs::write(sub.join("hw_params"), params).unwrap();
+            let status = format!(
+                "state: {state}\nowner_pid   : {thread}\ntrigger_time: {started}\ntstamp      : 0.000000000\ndelay       : 90\navail       : 40\navail_max   : {free}\n-----\nhw_ptr      : 1\nappl_ptr    : 2\n"
+            );
+            fs::write(sub.join("status"), status).unwrap();
+        };
+        let mut probe = SoundProbe::default();
+        let mut sample = || probe.sample(&root, |_, _, thread| thread == 7);
+        assert_eq!(sample(), None);
+
+        fs::create_dir_all(root.join("card1/pcm3p/sub0")).unwrap();
+        fs::write(root.join("card1/pcm3p/sub0/hw_params"), "closed\n").unwrap();
+        fs::write(root.join("card1/pcm3p/sub0/status"), "closed\n").unwrap();
+        play("card0/pcm0p", "RUNNING", 3, "5.1", 100);
+        play("card1/pcm0p", "RUNNING", 7, "9.5", 128);
+        play("card1/pcm0c", "RUNNING", 7, "1.5", 10);
+        // The first time, it is not known since when.
+        assert_eq!(sample(), None);
+        play("card1/pcm0p", "RUNNING", 7, "9.5", 88);
+        let sound = sample().unwrap();
+        assert_eq!((sound.card, sound.device, sound.shared), (1, 0, false));
+        assert_eq!((sound.rate, sound.period, sound.buffer), (44100, 64, 128));
+        assert_eq!((sound.left, sound.ran_out()), (40, false));
+        play("card1/pcm0p", "RUNNING", 7, "9.9", 88);
+        assert!(sample().unwrap().ran_out());
+        assert!(!sample().unwrap().ran_out());
+
+        // Now the sound server plays, on another card.
+        play("card1/pcm0p", "PREPARED", 7, "9.9", 0);
+        assert_eq!(sample(), None);
+        assert!(sample().unwrap().shared);
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -146,6 +146,34 @@ pub struct Clocks {
     pub gpu_level: Option<String>,
     /// OSU_FRAMEWORK_KEY_DELAY of the game, in milliseconds.
     pub click_delay_ms: Option<f32>,
+    pub sound: Option<SoundBuffer>,
+}
+
+/// The buffer of the sound card, from which it plays. Counts in samples per channel.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundBuffer {
+    pub card: u32,
+    pub device: u32,
+    /// Whether the sound server has the card, not osu!.
+    pub shared: bool,
+    pub rate: u32,
+    pub period: u32,
+    pub buffer: u32,
+    /// The least that was left in it since the sample before.
+    pub left: i64,
+    /// Whether the sound stopped since then, normally because nothing was left.
+    pub restarted: bool,
+}
+
+impl SoundBuffer {
+    pub fn ms(&self, samples: i64) -> f32 {
+        samples as f32 * 1000. / self.rate.max(1) as f32
+    }
+
+    pub fn ran_out(&self) -> bool {
+        self.restarted || self.left <= 0
+    }
 }
 
 #[derive(Serialize, Deserialize)]

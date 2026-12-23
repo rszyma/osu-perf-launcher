@@ -77,6 +77,8 @@ pub struct Candle {
     latency: Histogram,
     frames: u32,
     composited: u32,
+    /// Seconds in which the sound buffer ran out.
+    no_sound: u32,
     stutters: u32,
     longest_stay: u16,
     only_after_break: bool,
@@ -168,6 +170,11 @@ impl Candle {
         self.latency.merge(latency);
         self.frames += second.ready_latency.count();
         self.composited += second.composited;
+        let sound = second
+            .clocks
+            .as_ref()
+            .and_then(|clocks| clocks.sound.as_ref());
+        self.no_sound += u32::from(sound.is_some_and(|sound| sound.ran_out()));
         self.stutters += second.stutters;
         self.longest_stay = self.longest_stay.max(second.longest_stay);
         self.only_after_break &= second.only_after_break;
@@ -683,6 +690,16 @@ impl View<'_> {
                 ),
             },
         ));
+        if candles.list.iter().any(|candle| candle.no_sound > 0) {
+            lines.push(strip(
+                "no sound",
+                "x: the sound card ran out of sound",
+                &|candle| match candle.no_sound {
+                    0 => ('·', DIM),
+                    _ => ('x', color(Color::Worst)),
+                },
+            ));
+        }
         if candles.list.iter().any(|candle| candle.load.is_some()) {
             lines.push(strip(
                 "osu! load",
@@ -1475,6 +1492,23 @@ impl View<'_> {
                 Some(format!("{name} {now} °C, up to {hottest}"))
             })
             .collect();
+        if let Some(sound) = session.sound() {
+            let buffer = &sound.buffer;
+            let mut text = format!(
+                "card {}, {} Hz, buffer {:.2} ms, ",
+                buffer.card,
+                thousands(buffer.rate.into()),
+                buffer.ms(buffer.buffer.into())
+            );
+            if buffer.shared {
+                text.insert_str(0, "sound server, ");
+            }
+            text += &match sound.ran_out {
+                0 => format!("at least {:.2} ms left", sound.left),
+                n => format!("ran out in {}, which can crackle", plural(n, "second")),
+            };
+            items.push(("sound", text, sound.ran_out > 0));
+        }
         if session.on_battery {
             let text = "on battery, so the CPU and the GPU can be slower";
             items.push(("power", text.to_owned(), true));
