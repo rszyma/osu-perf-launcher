@@ -1025,6 +1025,9 @@ read_key() {
   esac
 }
 
+# For explanations in the rows of a menu. The row with the cursor shows them in its own color.
+GRAY=$'\e[38;5;247m'
+
 MENU_LINES=0
 TTY_STATE="" # the settings of the terminal before the menu
 
@@ -1053,7 +1056,7 @@ MENU_POLL=""
 declare -A MENU_HELP=()
 menu() {
   local hint="$1" header="$2" at="$3" labels=() keys=() hl=() i n cur=0 low top=0 rows height
-  local out lines step help
+  local out lines step help label
   shift 3
   while [ "$#" -ge 2 ]; do
     labels+=("$1") keys+=("$2")
@@ -1089,8 +1092,9 @@ menu() {
     done
     for ((i = top; i < n && i < top + height; i++)); do
       if [ "$i" = "$cur" ]; then
+        label="${labels[i]//"$GRAY"/}"
         # Colors in the row end with a reset: the highlight goes on after each.
-        out+=$'\e[2K\e[38;5;212m› '"${labels[i]//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
+        out+=$'\e[2K\e[38;5;212m› '"${label//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
         help="${MENU_HELP[${keys[i]}]:-}"
         # Below each other, by characters: printf pads by bytes.
         [ -z "$help" ] || out+="$(printf "%*s" "$((26 - ${#labels[i]}))" "")"$'\e[2m'"$help"$'\e[0m'
@@ -1424,7 +1428,7 @@ main_menu() {
     changed=0
     args=()
     # The profile row, above the sections.
-    line="$(printf "%-21s %s  %s" Profile "$PROFILE" "Enter switches profiles, makes or deletes them")"
+    line="$(printf "%-21s %s  %s" Profile "$PROFILE" "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
     args+=("$line" profile)
     for id in "${IDS[@]}"; do
       # Each section gets its own width, so long clone paths do not push the runtime values aside.
@@ -1476,7 +1480,7 @@ main_menu() {
         args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
         continue
       fi
-      line="$title $padded  $(about "$id")"
+      line="$title $padded  $GRAY$(about "$id")"$'\e[0m'
       problem="$(warning "$id")"
       [ -z "$problem" ] || line+="  $problem"
       if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
