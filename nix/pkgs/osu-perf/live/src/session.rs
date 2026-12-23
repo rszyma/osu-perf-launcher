@@ -432,7 +432,7 @@ pub struct SoundSummary {
     pub buffer: SoundBuffer,
     /// The least that was left, in milliseconds.
     pub left: f32,
-    /// In how many seconds it ran out.
+    /// In how many samples it had run out. They are a second apart, so more often within one counts once.
     pub ran_out: u32,
 }
 
@@ -741,14 +741,16 @@ impl Session {
             "the buffer"
         };
         let size = sound.buffer.ms(sound.buffer.buffer.into());
+        let in_maps = self.outside.frames > 0 && self.summary.frames > 0;
+        let place = if in_maps { " during gameplay" } else { "" };
         let detail = match sound.ran_out {
             0 => format!(
                 "it never ran out, at least {:.2} ms were left in {whose} of {size:.2} ms",
                 sound.left
             ),
             n => format!(
-                "{whose} of {size:.2} ms ran out in {}, which can crackle",
-                plural(n, "second")
+                "the sound cut out {}{place}, which can crackle: {whose} of {size:.2} ms ran empty",
+                plural(n, "time")
             ),
         };
         let hint = "pick a larger ALSA buffer or ALSA period size in the launcher; the row \"no sound\" of the chart shows when";

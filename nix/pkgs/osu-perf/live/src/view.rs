@@ -418,7 +418,8 @@ impl View<'_> {
         lines.push(self.headline());
 
         if let Some(latency) = session.typical_latency() {
-            let mut line = Line::plain("Typical latency ");
+            let place = self.in_gameplay();
+            let mut line = Line::plain(format!("Typical latency{place}: "));
             let mut style = PLAIN;
             if let Some(last) = self.last_latency {
                 let more = latency - last;
@@ -431,7 +432,7 @@ impl View<'_> {
             line.push(format!("{latency:.2} ms"), style);
             line.push(".", PLAIN);
             if let Some(last) = self.last_latency {
-                let text = format!(" The last time you played it was {last:.2} ms.");
+                let text = format!(" In the session before: {last:.2} ms.");
                 line.push(text, PLAIN);
             }
             lines.push(line);
@@ -441,6 +442,14 @@ impl View<'_> {
             lines.push(Line::styled(text, color(Color::Warn)));
         }
         lines
+    }
+
+    /// What the numbers are about, if the log tells menus and gameplay apart.
+    fn in_gameplay(&self) -> &'static str {
+        match self.session.outside.frames {
+            0 => "",
+            _ => " during gameplay",
+        }
     }
 
     fn headline(&self) -> Line {
@@ -501,7 +510,7 @@ impl View<'_> {
             bold: true,
             block: false,
         };
-        Line::styled(word, style).with(format!("   {text}"), PLAIN)
+        Line::styled(word, style).with(format!("{}   {text}", self.in_gameplay()), PLAIN)
     }
 
     fn waiting(&self) -> Vec<Line> {
@@ -1593,10 +1602,7 @@ impl View<'_> {
             }
             text += &match sound.ran_out {
                 0 => format!("at least {:.2} ms left", sound.left),
-                n => format!(
-                    "ran empty at least {}, which can crackle",
-                    plural(n, "time")
-                ),
+                n => format!("cut out {}, which can crackle", plural(n, "time")),
             };
             items.push(("sound", text, sound.ran_out > 0));
         }
