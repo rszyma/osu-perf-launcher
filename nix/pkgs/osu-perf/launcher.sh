@@ -12,6 +12,7 @@
 #
 # These variables fix their setting:
 #   OSU_PERF_LAUNCHER_CARD=ID[,DEV]  (e.g. DX1 or DX1,0; skip to not set one)
+#   OSU_PERF_LAUNCHER_CARD_PROFILE=current|name:NAME (PipeWire's profile of the card)
 #   OSU_PERF_LAUNCHER_VOLUME=1..100|desktop (the card's volume while osu runs)
 #   ALSAFORCE_RATE=HZ                (e.g. 192000)
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
@@ -127,30 +128,30 @@ done < <(list_devices)
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
 BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
-RUNTIME_IDS=(video device volume rate period periods update keydelay pacing slots fresh deadline framelog gamemode prefix)
+RUNTIME_IDS=(video device cardprofile volume rate period periods update keydelay pacing slots fresh deadline framelog gamemode prefix)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
-  [device]="ALSA device" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
+  [device]="ALSA device" [cardprofile]="Card profile" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
   [video]="Display protocol" [update]="Update rate" [keydelay]="Click delay" [pacing]="Frame pacing" [slots]="Frames per refresh"
   [fresh]="Fresh input" [deadline]="Compositor deadline" [framelog]="Frame log" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
-  [device]="audio device" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
+  [device]="audio device" [cardprofile]="card profile" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [video]="display protocol" [update]="update rate" [keydelay]="click delay" [pacing]="frame pacing" [slots]="frames per refresh"
   [fresh]="fresh input" [deadline]="compositor deadline" [framelog]="frame log" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
-declare -A ROW_TITLE=([volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
+declare -A ROW_TITLE=([cardprofile]="├ Card profile" [volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
   [fresh]="├ Fresh input" [deadline]="├ Compositor deadline" [framelog]="└ Frame log")
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
 # fixes the periods (see load).
 declare -A ENV_VAR=(
-  [device]=OSU_PERF_LAUNCHER_CARD [volume]=OSU_PERF_LAUNCHER_VOLUME [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
+  [device]=OSU_PERF_LAUNCHER_CARD [cardprofile]=OSU_PERF_LAUNCHER_CARD_PROFILE [volume]=OSU_PERF_LAUNCHER_VOLUME [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
   [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [keydelay]=OSU_FRAMEWORK_KEY_DELAY [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [deadline]=OSU_FRAMEWORK_FRAME_PACING_DEADLINE
   [fresh]=OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE [framelog]=OSU_FRAMEWORK_FRAME_LOG
@@ -160,7 +161,7 @@ declare -A ENV_VAR=(
 declare -A FILE=(
   [osu]=osu [osu_src]=osu-source [fw_src]=framework-source
   [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
-  [device]=soundcard [volume]=volume [rate]=rate [period]=period [periods]=periods
+  [device]=soundcard [cardprofile]=card-profile [volume]=volume [rate]=rate [period]=period [periods]=periods
   [video]=display-protocol [update]=update-rate [keydelay]=click-delay [pacing]=frame-pacing [slots]=pacing-slots
   [fresh]=pacing-fresh-input [deadline]=pacing-deadline [framelog]=frame-log [gamemode]=gamemode [prefix]=command-prefix
 )
@@ -191,6 +192,10 @@ and on AMD iGPUs without displayable DCC (e.g. Ryzen 7000/9000 desktop graphics)
 Without it, the compositor can composite each frame of fullscreen osu on Wayland."
   [device]="A picked card is set as osu's output device before it starts, and PipeWire lets go of the card while osu runs.
 Nothing else can play on it until the game closes."
+  [cardprofile]="The same profiles as in pwvucontrol or pavucontrol. A profile picks the outputs of the card, such as its headphone jack, and sets
+its switches and volumes. osu plays on the card directly, but these stay as the profile left them, so a wrong one can also mute osu.
+A profile picked here is turned on before osu takes the card, and comes back when the game closes, also if another one was on before.
+At current, the card keeps the profile which it has when osu starts."
   [volume]="The volume keys of the desktop do not reach osu: they work through PipeWire, which lets go of the card while osu runs.
 At the desktop volume, the card stays at the volume it had before osu started. A percentage sets the card's own volume
 controls to the same loudness as that percentage on the desktop (PipeWire's scale: 50% is -18 dB). Outputs which are muted,
@@ -314,6 +319,7 @@ check() {
     mesa) [[ $v == off || $v == on ]] ;;
     video) [[ $v == wayland || $v == x11 ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
+    cardprofile) [[ $v == current || ($v == name:?* && $v != *$'\n'*) ]] ;;
     volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
     pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
@@ -344,7 +350,7 @@ visible() {
     mesa) [ "$(video)" != x11 ] ;;
     mesa_trim | mesa_scanout) [ "$(video)" != x11 ] && [ "${VAL[mesa]}" != off ] ;;
     periods) is_number "${VAL[period]}" ;;
-    volume) [ "${VAL[device]}" != skip ] ;;
+    volume | cardprofile) [ "${VAL[device]}" != skip ] ;;
     # Settings of the patched osu-framework: only the patched build gets them.
     update | keydelay) reads_framework_settings ;;
     pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
@@ -363,7 +369,7 @@ unused_because() {
       if [ "$(video)" = x11 ]; then echo "only on Wayland"; else echo "only with a patched Mesa"; fi
       ;;
     periods) echo "only with a period size set" ;;
-    volume) echo "only with an ALSA device picked" ;;
+    volume | cardprofile) echo "only with an ALSA device picked" ;;
     update | keydelay) echo "only for the patched osu" ;;
     pacing)
       if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
@@ -504,6 +510,7 @@ load() {
       fresh) VAL[$id]=1 ;;
       prefix) VAL[$id]=none ;;
       volume) VAL[$id]=desktop ;;
+      cardprofile) VAL[$id]=current ;;
       *) VAL[$id]="unset" ;;
     esac
   done
@@ -546,6 +553,7 @@ label() {
       esac
       ;;
     device:skip) echo "as set in osu" ;;
+    cardprofile:name:*) echo "${PROFILE_DESC[${2#name:}]:-${2#name:}}" ;;
     volume:desktop) echo "desktop volume" ;;
     volume:*) echo "$2%" ;;
     *_src:github | *_src:locked) src_label "$1" "$2" ;;
@@ -591,6 +599,7 @@ about() {
     mesa_scanout) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
     video) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
     device) echo "the sound card osu plays on directly, without PipeWire in between, for lower audio latency" ;;
+    cardprofile) echo "which outputs of the card are on; the wrong one can mute osu" ;;
     volume) echo "how loud the card plays while osu runs; the desktop's volume keys do not reach osu" ;;
     rate) echo "higher rarely lowers audio latency, and on many cards only adds CPU load and crackles" ;;
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
@@ -620,6 +629,15 @@ warning() {
       ;;
     device:skip) ;;
     device:*) [ -n "${DEVICE_NAME[${VAL[device]}]+x}" ] || warn "not plugged in" ;;
+    cardprofile:name:*)
+      # Without PipeWire, no profiles are known.
+      if [ "${#PROFILE_NAMES[@]}" != 0 ]; then
+        case "${PROFILE_AVAILABLE[${VAL[$1]#name:}]:-missing}" in
+          missing) warn "this card has no such profile" ;;
+          no) warn "nothing is plugged in for this profile" ;;
+        esac
+      fi
+      ;;
     rate:unset) ;;
     rate:*)
       card_plays "${VAL[rate]}" || plays=$?
@@ -657,6 +675,15 @@ describe() {
     mesa_scanout:*) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
     device:skip) echo "osu's output device setting stays as it is" ;;
     device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
+    cardprofile:current) echo "the one which the card has when osu starts${PROFILE_NOW:+ (now: ${PROFILE_DESC[$PROFILE_NOW]:-$PROFILE_NOW})}" ;;
+    cardprofile:*)
+      v="${v#name:}"
+      case "${PROFILE_AVAILABLE[$v]:-missing}" in
+        missing) warn "this card has no such profile" ;;
+        no) warn "nothing is plugged in for this profile" ;;
+        *) if [ "$v" = "$PROFILE_NOW" ]; then echo "$v, on now"; else echo "$v"; fi ;;
+      esac
+      ;;
     volume:desktop) echo "the card keeps the volume of the desktop from before osu starts" ;;
     volume:*) echo "$(volume_db "$v") dB, as loud as $v% on the desktop" ;;
     rate:unset) echo "osu's default" ;;
@@ -738,6 +765,11 @@ choices() {
       echo skip
       ;;
     pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
+    cardprofile)
+      echo current
+      for v in "${PROFILE_NAMES[@]}"; do echo "name:$v"; done
+      [ "${VAL[$id]}" = current ] || [ -n "${PROFILE_AVAILABLE[${VAL[$id]#name:}]+x}" ] || echo "${VAL[$id]}"
+      ;;
     volume)
       # Right makes it louder. A typed-in value takes its place among the others.
       echo desktop
@@ -1234,6 +1266,8 @@ edit() {
     return
   fi
   update_card_rates
+  [ "$id" != cardprofile ] || PROFILES_OF=""
+  update_card_profiles
   mapfile -t keys < <(choices "$id")
   [[ $ESTIMATED_IDS != *" $id "* ]] || estimate_choices "$id" "${keys[@]}"
   # The list is drawn again as the checks of its choices finish.
@@ -1386,6 +1420,7 @@ main_menu() {
   while :; do
     check_build
     update_card_rates
+    update_card_profiles
     changed=0
     args=()
     # The profile row, above the sections.
@@ -1972,6 +2007,29 @@ build() {
 # USB cards list theirs in /proc (also while PipeWire uses the card); others
 # tell them when opened, which fails while the card is busy.
 CARD_RATES="" CARD_RATES_OF=""
+# The profiles which PipeWire has for the picked card, without "off": their names in its order, and
+# by name their descriptions and whether something is plugged in for them (yes, no or unknown).
+PROFILES_OF="" PROFILE_NOW=""
+PROFILE_NAMES=()
+declare -A PROFILE_DESC=() PROFILE_AVAILABLE=()
+update_card_profiles() {
+  local key="${VAL[device]}" k idx="" name desc available now
+  [ "$key" != "$PROFILES_OF" ] || return 0
+  PROFILES_OF="$key" PROFILE_NOW="" PROFILE_NAMES=() PROFILE_DESC=() PROFILE_AVAILABLE=()
+  [ "$key" != skip ] || return 0
+  while IFS=$'\t' read -r k idx _; do [ "$k" != "$key" ] || break; idx=""; done < <(list_devices)
+  [ -n "$idx" ] || return 0
+  while IFS=$'\t' read -r now available name desc; do
+    [ "$now" != 1 ] || PROFILE_NOW="$name"
+    [ "$name" != off ] || continue
+    PROFILE_NAMES+=("$name")
+    PROFILE_DESC[$name]="$desc" PROFILE_AVAILABLE[$name]="$available"
+  done < <(timeout 3 pw-dump 2>/dev/null | jq -r --arg c "$idx" 'first(.[]
+    | select(.type == "PipeWire:Interface:Device" and (.info.props["alsa.card"] | tostring) == $c))
+    | .info.params.Profile[0].index as $now | .info.params.EnumProfile[]?
+    | [if .index == $now then 1 else 0 end, .available // "unknown", .name, .description // .name] | @tsv' 2>/dev/null)
+}
+
 update_card_rates() {
   local key="${VAL[device]}" k idx name dev file line rates="" in_playback=0 re
   [ "$key" != "$CARD_RATES_OF" ] || return 0
@@ -2090,7 +2148,7 @@ set_osu_device() {
 PW_DEVICE="" PW_NAME="" PW_PROFILE="" MIXER_STATE=""
 
 take_card() {
-  local dump="" off profile free=0 pcms
+  local dump="" off profile free=0 pcms want="" now
   dump="$(pw-dump 2>/dev/null)" || dump=""
   if [ -n "$dump" ]; then
     PW_DEVICE="$(jq -r --arg c "$CARD_INDEX" 'first(.[]
@@ -2104,6 +2162,30 @@ take_card() {
       | .info.params.EnumProfile[]? | select(.name == "off") | .index) // empty' <<<"$dump")"
     profile="$(jq -r --argjson d "$PW_DEVICE" 'first(.[] | select(.id == $d)
       | .info.params.Profile[0].index) // empty' <<<"$dump")"
+    if [[ ${VAL[cardprofile]} == name:* ]]; then
+      want="$(jq -r --argjson d "$PW_DEVICE" --arg n "${VAL[cardprofile]#name:}" 'first(.[] | select(.id == $d)
+        | .info.params.EnumProfile[]? | select(.name == $n) | .index) // empty' <<<"$dump")"
+      if [ -z "$want" ]; then
+        info "warning: $KEY has no profile \"${VAL[cardprofile]#name:}\"; it keeps the one it has"
+      elif [ "$want" != "$profile" ]; then
+        wpctl set-profile "$PW_DEVICE" "$want" || true
+        now=""
+        for _ in $(seq 20); do
+          now="$(pw-dump "$PW_DEVICE" 2>/dev/null | jq -r --argjson d "$PW_DEVICE" 'first(.[] | select(.id == $d)
+            | .info.params.Profile[0].index) // empty')" || now=""
+          [ "$now" != "$want" ] || break
+          sleep 0.1
+        done
+        if [ "$now" = "$want" ]; then
+          profile="$want"
+          # WirePlumber then picks the output, which sets its switches and volume.
+          sleep 0.3
+          info "profile of $KEY: $(label cardprofile "${VAL[cardprofile]}")"
+        else
+          info "warning: could not turn on the profile \"${VAL[cardprofile]#name:}\" of $KEY"
+        fi
+      fi
+    fi
     # Already off, or no off profile: nothing to restore.
     if [ -n "$off" ] && [ -n "$profile" ] && [ "$profile" != "$off" ]; then
       PW_PROFILE="$profile"
