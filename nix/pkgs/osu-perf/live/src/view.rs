@@ -321,7 +321,7 @@ impl View<'_> {
             let last = first + results.len();
             keys.push_str(&format!("   ↑↓ scroll, {}-{last} of {count}", first + 1));
         }
-        keys.push_str("   q quit");
+        keys.push_str("   Ctrl+Q quit");
         [
             vec![title, Line::new()],
             results,
@@ -1593,7 +1593,10 @@ impl View<'_> {
             }
             text += &match sound.ran_out {
                 0 => format!("at least {:.2} ms left", sound.left),
-                n => format!("ran out in {}, which can crackle", plural(n, "second")),
+                n => format!(
+                    "ran empty at least {}, which can crackle",
+                    plural(n, "time")
+                ),
             };
             items.push(("sound", text, sound.ran_out > 0));
         }
@@ -1673,13 +1676,13 @@ impl View<'_> {
 
     fn keys(&self) -> Line {
         let text = if self.session.summary.frames == 0 {
-            "  d doctor   q quit"
+            "  d doctor   Ctrl+Q quit"
         } else if self.zoomed {
-            "  ←→ frame   n next stutter   Esc back to the column   d doctor   ? all keys   q quit"
+            "  ←→ frame   n next stutter   Esc back to the column   d doctor   ? all keys   Ctrl+Q quit"
         } else if self.selection.is_some() {
-            "  ←→ column   ↑↓ frame in it   n next stutter   Enter frames   Esc back to the whole session   d doctor   ? keys   q quit"
+            "  ←→ column   ↑↓ frame in it   n next stutter   Enter frames   Esc back to the whole session   d doctor   ? keys   Ctrl+Q quit"
         } else {
-            "  ←→ pick a column   n next stutter   Enter frames   d doctor   ? keys   q quit"
+            "  ←→ pick a column   n next stutter   Enter frames   d doctor   ? keys   Ctrl+Q quit"
         };
         Line::styled(text, DIM)
     }
@@ -1895,7 +1898,7 @@ fn help() -> Vec<Line> {
             "check the settings of the system and of osu!, as osu-perf doctor does",
         ),
         ("?", "these keys"),
-        ("q", "quit; the panel stays in the terminal"),
+        ("Ctrl+Q", "quit"),
     ];
     let mut lines = vec![Line::styled("  Keys", BOLD)];
     for (key, text) in keys {

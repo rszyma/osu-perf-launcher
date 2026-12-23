@@ -156,6 +156,8 @@ fn run(args: Args) -> Result<(), String> {
         None => None,
     };
 
+    // The launcher asks for it, and waits for osu! after the panel.
+    let from_launcher = args.ready.is_some();
     let session = Session::new(args.app);
     let mut app = App {
         last_latency: LastLatency::load(),
@@ -189,6 +191,15 @@ fn run(args: Args) -> Result<(), String> {
     app.selection = None;
     app.help = false;
     app.doctor = None;
+    if from_launcher && interactive && sources::osu_runs() {
+        app.last_latency.update(&app.session, live);
+        eprintln!(
+            "osu-perf: the live view is closed, but osu! still runs.\n\
+             osu-perf: this window waits until you quit osu!, to give the sound card back.\n\
+             osu-perf: to open it again: osu-perf doctor --live, in another terminal"
+        );
+        return Ok(());
+    }
     let (width, height) = if interactive {
         terminal::size().unwrap_or((160, 60))
     } else {
@@ -323,9 +334,9 @@ impl Loop {
                     now = true;
                 }
                 Ok(Event::Key(key)) => {
-                    let quit = key.code == KeyCode::Char('q')
-                        || key.code == KeyCode::Char('c')
-                            && key.modifiers.contains(KeyModifiers::CONTROL);
+                    // A plain key would be too easy to press by accident while osu! runs.
+                    let quit = matches!(key.code, KeyCode::Char('q' | 'c'))
+                        && key.modifiers.contains(KeyModifiers::CONTROL);
                     if quit {
                         return Ok(());
                     }

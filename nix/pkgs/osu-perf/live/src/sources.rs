@@ -365,6 +365,10 @@ fn is_osu(pid: u32) -> bool {
     read(Path::new(&format!("/proc/{pid}/comm"))).as_deref() == Some("osu!")
 }
 
+pub fn osu_runs() -> bool {
+    find_osu().is_some()
+}
+
 fn find_osu() -> Option<u32> {
     let processes = fs::read_dir("/proc").ok()?.flatten();
     processes

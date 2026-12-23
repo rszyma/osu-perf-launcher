@@ -956,7 +956,7 @@ switch_profile() {
 }
 
 # Reads one key press -> KEY: up, down, left, right, home, end, pgup, pgdn,
-# enter, esc, del, or the character; or "timeout" after TIMEOUT seconds, if given.
+# enter, esc, del, quit, or the character; or "timeout" after TIMEOUT seconds, if given.
 read_key() {
   local k a="" b="" status=0
   if [ -n "${1:-}" ]; then IFS= read -rsn1 -t "$1" k || status=$?; else IFS= read -rsn1 k || status=$?; fi
@@ -964,10 +964,12 @@ read_key() {
     KEY=timeout
     return
   elif [ "$status" != 0 ]; then
-    KEY=esc
+    # The terminal is gone.
+    KEY=quit
     return
   fi
   case "$k" in
+    $'\x11') KEY=quit ;;
     "") KEY=enter ;;
     $'\e')
       IFS= read -rsn1 -t 0.05 a || true
@@ -992,6 +994,7 @@ read_key() {
 }
 
 MENU_LINES=0
+TTY_STATE="" # the settings of the terminal before the menu
 
 # Clears the menu on the terminal, for other output.
 menu_erase() {
@@ -1009,13 +1012,16 @@ gum() {
 # A list on the terminal, like gum choose, which also tells left, right and
 # Del apart (gum has no such keys).
 # menu HINT HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (the key of the row)
-# and ACTION (enter, left, right or del; or refresh, when the function MENU_POLL,
+# and ACTION (enter, left, right, del, save or undo; or refresh, when the function MENU_POLL,
 # called while no key is pressed, succeeds). The cursor starts on the row with
-# key AT; rows with the key "section" are headings. Fails on Esc.
+# key AT; rows with the key "section" are headings. Fails on Esc and Ctrl+Q, with
+# ACTION esc or quit.
 MENU_POLL=""
+# What a row does, by its key: shows next to the row while the cursor is on it.
+declare -A MENU_HELP=()
 menu() {
-  local hint="$1" header="$2" at="$3" labels=() keys=() hl=() i n cur=0 top=0 rows height
-  local out lines step
+  local hint="$1" header="$2" at="$3" labels=() keys=() hl=() i n cur=0 low top=0 rows height
+  local out lines step help
   shift 3
   while [ "$#" -ge 2 ]; do
     labels+=("$1") keys+=("$2")
@@ -1034,7 +1040,11 @@ menu() {
   while :; do
     while [ "${keys[cur]}" = section ]; do cur=$(((cur + step + n) % n)); done
     [ "$cur" -ge "$top" ] || top="$cur"
-    [ "$cur" -lt $((top + height)) ] || top=$((cur - height + 1))
+    # Up to four rows after the cursor stay in view, so that all of Play shows at the start.
+    low=$((cur + 4))
+    [ "$low" -lt "$n" ] || low=$((n - 1))
+    [ "$height" -ge 8 ] || low="$cur"
+    [ "$low" -lt $((top + height)) ] || top=$((low - height + 1))
     # A heading above the first row shows when the list is at its top.
     [ "$top" != 1 ] || [ "${keys[0]}" != section ] || top=0
     # One frame, drawn over the old one in one go (synchronized output), so it does not flicker.
@@ -1048,7 +1058,11 @@ menu() {
     for ((i = top; i < n && i < top + height; i++)); do
       if [ "$i" = "$cur" ]; then
         # Colors in the row end with a reset: the highlight goes on after each.
-        out+=$'\e[2K\e[38;5;212m› '"${labels[i]//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m\n'
+        out+=$'\e[2K\e[38;5;212m› '"${labels[i]//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
+        help="${MENU_HELP[${keys[i]}]:-}"
+        # Below each other, by characters: printf pads by bytes.
+        [ -z "$help" ] || out+="$(printf "%*s" "$((26 - ${#labels[i]}))" "")"$'\e[2m'"$help"$'\e[0m'
+        out+=$'\n'
       else
         out+=$'\e[2K  '"${labels[i]}"$'\n'
       fi
@@ -1072,10 +1086,10 @@ menu() {
       down | j) cur=$(((cur + 1) % n)) step=1 ;;
       home | pgup) cur=0 step=1 ;;
       end | pgdn) cur=$((n - 1)) step=-1 ;;
-      enter | left | right | del | h | l | esc | q | s)
-        case "$KEY" in h) KEY=left ;; l) KEY=right ;; q) KEY=esc ;; s) KEY=save ;; esac
+      enter | left | right | del | h | l | esc | quit | s | u)
+        case "$KEY" in h) KEY=left ;; l) KEY=right ;; s) KEY=save ;; u) KEY=undo ;; esac
         PICKED="${keys[cur]}" ACTION="$KEY"
-        [ "$KEY" != esc ] || return 1
+        [ "$KEY" != esc ] && [ "$KEY" != quit ] || return 1
         return 0
         ;;
     esac
@@ -1137,7 +1151,6 @@ profile_menu() {
 }
 
 STATUS=""
-NO_SAVE="" # set when the picks are for this launch only
 LIVE_VIEW="" # set when the live view shows here while osu runs
 
 # choose HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (a KEY).
@@ -1357,15 +1370,18 @@ deadline_support_text() {
   esac
 }
 
-# Shows all settings until the user picks Launch; fails on Esc.
+# Shows all settings until the user picks Launch; fails on Ctrl+Q.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local id other section=() args=() width=0 line header problem at=launch value padded pad changed hint title
+  local quitting=0 id other section=() args=() width=0 line header problem at=launch value padded pad changed hint title
   local -A COLUMN=()
   local errors
   # Output between two frames would move the screen down: errors of building
   # the rows and of left and right show on the status line instead.
   errors="$(mktemp)"
+  # Else the terminal keeps Ctrl+Q for itself.
+  TTY_STATE="$(stty -g)"
+  stty -ixon
   check_compositor_deadline
   while :; do
     check_build
@@ -1436,54 +1452,64 @@ main_menu() {
       fi
       args+=("$line" "$id")
     done 2>>"$errors"
-    # Launch saves the changes too; with changes, a second row launches without saving them.
-    line="$LAUNCH_LABEL"
+    # Only names here: the heading tells what has to be built for each way to launch, and only the
+    # row with the cursor says what it does.
+    args+=("" section "── Play ──  $LAUNCH_TEXT" section)
+    args+=("▶ Launch" launch "▶ Launch with live view" launch_live "" section)
+    MENU_HELP=(
+      [launch]="starts osu"
+      [launch_live]="starts osu and shows here what makes it stutter"
+      [save]="to the profile \"$PROFILE\""
+      [doctor]="checks the system and a running osu"
+    )
     if [ "$changed" = 1 ]; then
-      line="${line/#▶ Build and launch/▶ Save, build and launch}"
-      line="${line/#▶ Launch/▶ Save and launch}"
+      MENU_HELP[launch]+=", without saving the changes"
+      MENU_HELP[launch_live]+=", without saving the changes"
+      args+=("  Save changes" save)
+    else
+      MENU_HELP[save]="nothing changed"
+      args+=($'\e[2m  Save changes\e[0m' save)
     fi
-    args+=("$line" launch)
-    if [ "$changed" = 1 ]; then
-      args+=("${LAUNCH_LABEL/ osu/ osu without saving}" launch_unsaved)
-    elif [ "$at" = launch_unsaved ]; then
-      at=launch
-    fi
-    args+=("▶ Launch with live view: play, then see here what made osu stutter" launch_live)
-    args+=("$(printf "%-21s %s" "  Doctor" "checks the system and a running osu for latency settings")" doctor)
+    args+=("  Doctor" doctor)
     if [ -s "$errors" ]; then
       STATUS="$(warn "$(head -n 1 "$errors")")"
       : >"$errors"
     fi
     # The header keeps its height, so the rows do not move: the legend and the
     # status line are blank when there is nothing to show.
-    header="osu-perf: Enter changes a setting, or builds and launches osu. Esc quits."
+    header="osu-perf: Enter changes a setting or launches osu. Ctrl+Q quits."
     if [ "$changed" = 1 ]; then
-      header+=$'\n\e[33m●\e[0m\e[38;5;99m changed since the last save: s or Launch saves it, Esc drops it.'
+      header+=$'\n\e[33m●\e[0m\e[38;5;99m changed and not saved yet: s saves, u undoes.'
     else
       header+=$'\n'
     fi
     header+=$'\n'"${STATUS//$'\n'/; }"
     STATUS=""
     MENU_POLL=estimate_poll
-    hint="↑↓ move • ←→ change • enter pick • esc quit"
-    [ "$changed" = 0 ] || hint="↑↓ move • ←→ change • enter pick • s save • esc drop changes"
+    hint="↑↓ move • ←→ change • enter pick • ctrl+q quit"
+    [ "$changed" = 0 ] || hint="↑↓ move • ←→ change • enter pick • s save • u undo • ctrl+q quit"
     menu "$hint" "$header" "$at" "${args[@]}" || {
       MENU_POLL=""
-      # With changes, the first Esc drops them, and only the second quits.
-      if unsaved_changes; then
-        for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
-        STATUS="dropped the changes; Esc again quits"
+      # Moving the cursor in between makes it a new first press.
+      [ "$PICKED" = "$at" ] || quitting=0
+      at="$PICKED"
+      # Esc is easy to press once too often on the way back from a list.
+      if [ "$ACTION" != quit ]; then
+        STATUS="Ctrl+Q quits" quitting=0
+        continue
+      elif [ "$changed" = 1 ] && [ "$quitting" = 0 ]; then
+        STATUS="$(warn "the changes are not saved: s saves them, Ctrl+Q again quits without")" quitting=1
         continue
       fi
       menu_erase
       rm -f "$errors"
       return 1
     }
+    [ "$ACTION" = refresh ] || quitting=0
     MENU_POLL=""
     at="$PICKED"
     case "$ACTION:$PICKED" in
-      enter:launch | enter:launch_unsaved | enter:launch_live)
-        [ "$PICKED" != launch_unsaved ] || NO_SAVE=1
+      enter:launch | enter:launch_live)
         [ "$PICKED" != launch_live ] || LIVE_VIEW=1
         problem="$(problems)"
         if [ -z "$problem" ]; then
@@ -1491,7 +1517,7 @@ main_menu() {
           rm -f "$errors"
           return 0
         fi
-        STATUS="$problem" NO_SAVE="" LIVE_VIEW=""
+        STATUS="$problem" LIVE_VIEW=""
         ;;
       enter:doctor)
         menu_erase
@@ -1500,8 +1526,12 @@ main_menu() {
         read -r _ || true
         ;;
       enter:profile) profile_menu ;;
-      save:*) save_picks ;;
-      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | del:*) ;;
+      save:* | enter:save) save_picks ;;
+      undo:*)
+        for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
+        [ "$changed" = 0 ] || STATUS="undid the changes"
+        ;;
+      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:save | right:save | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.
         if ! visible "$PICKED"; then
@@ -1847,9 +1877,9 @@ pretty_estimate() {
   esac
 }
 
-# Sets LAUNCH_LABEL to what Launch has to do first, and starts the check if
+# Sets LAUNCH_TEXT to what Launch has to do first, and starts the check if
 # it is not known yet.
-LAUNCH_LABEL="▶ Build and launch osu"
+LAUNCH_TEXT=""
 check_build() {
   local text key
   # A change of the build picks stops the check of the picks before.
@@ -1858,13 +1888,13 @@ check_build() {
   SCREEN_KEY="$key"
   estimate_start
   if ! text="$(estimate_of)"; then
-    LAUNCH_LABEL="▶ Build and launch osu (checking what it needs…)"
+    LAUNCH_TEXT="checking if osu has to be built…"
     return 0
   fi
   case "$text" in
-    "nothing to build" | "built already") LAUNCH_LABEL="▶ Launch osu ($(pretty_estimate "$text"))" ;;
-    "not checked"*) LAUNCH_LABEL="▶ Build and launch osu ($text)" ;;
-    *) LAUNCH_LABEL="▶ Build and launch osu: $(pretty_estimate "$text")" ;;
+    "nothing to build" | "built already") LAUNCH_TEXT="$(pretty_estimate "$text")" ;;
+    "not checked"*) LAUNCH_TEXT="builds first ($text)" ;;
+    *) LAUNCH_TEXT="builds first: $(pretty_estimate "$text")" ;;
   esac
 }
 
@@ -2172,6 +2202,7 @@ cleanup() {
   [ -z "$TMP" ] || rm -f "$TMP"
   [ -z "$MIXER_STATE" ] || rm -f "$MIXER_STATE"
   give_card_back
+  [ -z "$TTY_STATE" ] || stty "$TTY_STATE" 2>/dev/null || true
   # With --hold, a failure stays readable until Enter.
   if [ -n "$HOLD" ] && [ -z "$NO_HOLD" ] && [ "$status" != 0 ] && have_terminal; then
     printf "osu-perf: stopped with status %s. Press Enter to close.\n" "$status" >&2
@@ -2190,18 +2221,23 @@ trap 'exit 129' HUP
 init_profiles
 load_profile
 if have_terminal; then
-  # Esc closes at once, also with --hold.
+  # Ctrl+Q closes at once, also with --hold.
   main_menu || {
     NO_HOLD=1
     die "nothing picked"
   }
-  [ -n "$NO_SAVE" ] || remember
+  if unsaved_changes; then
+    info "the changed settings are only for this launch, as they are not saved"
+  else
+    remember
+  fi
 else
   update_card_rates
   problem="$(problems)"
   [ -z "$problem" ] || die "$problem"
 fi
 remember_profile
+if [ -n "$TTY_STATE" ]; then stty "$TTY_STATE"; fi
 
 build
 
