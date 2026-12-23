@@ -1340,6 +1340,15 @@ impl View<'_> {
             let text = "on battery, so the CPU and the GPU can be slower";
             items.push(("power", text.to_owned(), true));
         }
+        if let Some(now) = now.and_then(|now| now.gpu_memory_mhz) {
+            let clocks = session.seconds.iter().filter_map(|s| s.clocks.as_ref());
+            let lowest = clocks.filter_map(|clocks| clocks.gpu_memory_mhz).min();
+            let mut text = format!("GPU memory {} MHz", thousands(now.into()));
+            if let Some(lowest) = lowest.filter(|lowest| *lowest < now) {
+                text += &format!(", lowest {}", thousands(lowest.into()));
+            }
+            items.push(("clocks", text, false));
+        }
         if !parts.is_empty() {
             let is_hot = [session.hottest.0, session.hottest.1]
                 .iter()

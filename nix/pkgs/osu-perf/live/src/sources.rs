@@ -185,6 +185,7 @@ fn read_clocks(pid: Option<u32>, gpu: Option<&Path>) -> Clocks {
         governor: cpufreq(any, "scaling_governor"),
         energy_preference: cpufreq(any, "energy_performance_preference"),
         gpu_mhz: gpu.and_then(gpu_mhz),
+        gpu_memory_mhz: gpu.and_then(gpu_memory_mhz),
         cpu_temperature: cpu_temperature(Path::new("/sys/class/hwmon")),
         on_battery: on_battery(Path::new("/sys/class/power_supply")),
         gpu_temperature: gpu.and_then(|gpu| temperature_in(&gpu.join("device/hwmon"), |_| true)),
@@ -315,6 +316,29 @@ fn gpu_mhz(card: &Path) -> Option<u32> {
     (hz > 0).then_some((hz / 1_000_000) as u32)
 }
 
+/// amdgpu only.
+fn gpu_memory_mhz(card: &Path) -> Option<u32> {
+    // In Hz. Only discrete GPUs have it.
+    let mut monitors = fs::read_dir(card.join("device/hwmon")).ok()?.flatten();
+    if let Some(hz) = monitors.find_map(|monitor| read(&monitor.path().join("freq2_input"))) {
+        let mhz = hz.parse::<u64>().ok()? / 1_000_000;
+        return (mhz > 0).then_some(mhz as u32);
+    }
+    // pp_dpm_mclk marks the current level only if the clock matches it exactly.
+    memory_clock_in(&fs::read(card.join("device/gpu_metrics")).ok()?)
+}
+
+/// current_uclk of the kernel's struct gpu_metrics_v2_1 to v2_4, which integrated GPUs have.
+fn memory_clock_in(metrics: &[u8]) -> Option<u32> {
+    let (format, content) = (*metrics.get(2)?, *metrics.get(3)?);
+    if format != 2 || !(1..=4).contains(&content) {
+        return None;
+    }
+    let mhz = u16::from_ne_bytes(metrics.get(80..82)?.try_into().ok()?);
+    // The kernel fills what it does not know with ones.
+    (mhz != 0 && mhz != u16::MAX).then_some(mhz.into())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -356,6 +380,19 @@ mod tests {
         supply("BAT0", &[("status", "Discharging")]);
         assert_eq!(on_battery(&root), Some(true));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reads_the_memory_clock_from_the_metrics() {
+        let mut metrics = vec![0xff; 128];
+        metrics[..4].copy_from_slice(&[128, 0, 2, 2]);
+        assert_eq!(memory_clock_in(&metrics), None);
+        metrics[80..82].copy_from_slice(&1333u16.to_ne_bytes());
+        assert_eq!(memory_clock_in(&metrics), Some(1333));
+        assert_eq!(memory_clock_in(&metrics[..81]), None);
+        // Discrete GPUs have another layout.
+        metrics[2] = 1;
+        assert_eq!(memory_clock_in(&metrics), None);
     }
 
     #[test]

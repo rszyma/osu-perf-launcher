@@ -93,6 +93,8 @@ pub struct Clocks {
     pub governor: Option<String>,
     pub energy_preference: Option<String>,
     pub gpu_mhz: Option<u32>,
+    /// The clock of the GPU's memory.
+    pub gpu_memory_mhz: Option<u32>,
     /// In °C.
     pub cpu_temperature: Option<u32>,
     pub gpu_temperature: Option<u32>,
