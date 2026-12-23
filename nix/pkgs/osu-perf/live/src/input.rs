@@ -93,6 +93,10 @@ pub struct Clocks {
     pub governor: Option<String>,
     pub energy_preference: Option<String>,
     pub gpu_mhz: Option<u32>,
+    /// Whether an AMD GPU slept at this moment (GFXOFF).
+    pub gpu_asleep: Option<bool>,
+    /// The PCI name of the GPU.
+    pub gpu_device: Option<String>,
     /// The clock of the GPU's memory.
     pub gpu_memory_mhz: Option<u32>,
     /// In °C.

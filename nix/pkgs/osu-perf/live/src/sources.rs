@@ -125,13 +125,14 @@ fn read_new(path: &Path, position: &mut Option<u64>) -> io::Result<Vec<String>> 
     Ok(lines)
 }
 
-/// Samples the clocks once per second while the game has the focus.
+/// Samples the clocks about once per second while the game has the focus. The time shifts by a few
+/// milliseconds, so that the samples do not all come at the same time after a frame.
 pub fn sample_clocks(focused: Arc<AtomicBool>, events: Sender<Event>) {
     thread::spawn(move || {
         let gpu = find_gpu();
         let mut pid = None;
-        loop {
-            thread::sleep(Duration::from_secs(1));
+        for shift in (0..8).cycle() {
+            thread::sleep(Duration::from_millis(1000 + 3 * shift));
             if !focused.load(Ordering::Relaxed) {
                 continue;
             }
@@ -178,18 +179,22 @@ fn read_clocks(pid: Option<u32>, gpu: Option<&Path>) -> Clocks {
         .map(|khz| khz / 1000)
         .collect();
     let any = cpus.first().copied().unwrap_or(0);
+    let gpu_mhz = gpu.and_then(gpu_mhz);
+    let gpu_level = gpu.and_then(|gpu| read(&gpu.join("device/power_dpm_force_performance_level")));
     Clocks {
         monotonic_us: monotonic_us(),
         cpu_mhz: (!mhz.is_empty()).then(|| mhz.iter().sum::<u32>() / mhz.len() as u32),
         cpu_driver: cpufreq(any, "scaling_driver"),
         governor: cpufreq(any, "scaling_governor"),
         energy_preference: cpufreq(any, "energy_performance_preference"),
-        gpu_mhz: gpu.and_then(gpu_mhz),
+        gpu_mhz: gpu_mhz.filter(|mhz| *mhz > 0),
+        gpu_asleep: gpu_mhz.filter(|_| gpu_level.is_some()).map(|mhz| mhz == 0),
+        gpu_device: gpu.and_then(pci_name),
         gpu_memory_mhz: gpu.and_then(gpu_memory_mhz),
         cpu_temperature: cpu_temperature(Path::new("/sys/class/hwmon")),
         on_battery: on_battery(Path::new("/sys/class/power_supply")),
         gpu_temperature: gpu.and_then(|gpu| temperature_in(&gpu.join("device/hwmon"), |_| true)),
-        gpu_level: gpu.and_then(|gpu| read(&gpu.join("device/power_dpm_force_performance_level"))),
+        gpu_level,
         click_delay_ms: pid.and_then(click_delay),
     }
 }
@@ -297,6 +302,12 @@ fn find_gpu() -> Option<PathBuf> {
     with_clock.or(cards.first()).cloned()
 }
 
+fn pci_name(card: &Path) -> Option<String> {
+    let device = fs::canonicalize(card.join("device")).ok()?;
+    Some(device.file_name()?.to_str()?.to_owned())
+}
+
+/// 0 while the GPU sleeps.
 fn gpu_mhz(card: &Path) -> Option<u32> {
     // i915 and xe, in MHz.
     for file in [
@@ -312,8 +323,7 @@ fn gpu_mhz(card: &Path) -> Option<u32> {
     let monitors = fs::read_dir(card.join("device/hwmon")).ok()?.flatten();
     let mut clocks = monitors.filter_map(|monitor| read(&monitor.path().join("freq1_input")));
     let hz: u64 = clocks.next()?.parse().ok()?;
-    // It is 0 while the GPU sleeps between two frames.
-    (hz > 0).then_some((hz / 1_000_000) as u32)
+    Some((hz / 1_000_000) as u32)
 }
 
 /// amdgpu only.

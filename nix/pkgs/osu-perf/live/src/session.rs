@@ -340,6 +340,11 @@ impl Output {
     }
 }
 
+/// How many samples of the GPU's sleep to look at, and how many of them have to find it asleep. With
+/// 60 frames per second or less, more than a third of them do. A few can also come from a pause.
+const SLEEP_SAMPLES: usize = 30;
+const MIN_ASLEEP: usize = 4;
+
 #[derive(Debug, Default)]
 pub struct Session {
     /// The app to follow instead of osu!.
@@ -373,6 +378,8 @@ pub struct Session {
     clocks: VecDeque<Clocks>,
     /// The highest temperatures of the CPU and the GPU while the game had the focus, in °C.
     pub hottest: (Option<u32>, Option<u32>),
+    /// Whether the GPU slept in the latest samples while the game had the focus.
+    gpu_sleep: VecDeque<bool>,
     /// Whether the computer ran from its battery while the game had the focus.
     pub on_battery: bool,
 
@@ -448,6 +455,11 @@ impl Session {
         self.clocks.back()
     }
 
+    /// Whether the GPU sleeps between the frames now, so that each one has to wake it.
+    pub fn gpu_sleeps(&self) -> bool {
+        self.gpu_sleep.iter().filter(|asleep| **asleep).count() >= MIN_ASLEEP
+    }
+
     pub fn add(&mut self, input: Input) {
         match input {
             Input::Niri(outputs) => self.add_niri(&outputs),
@@ -456,6 +468,12 @@ impl Session {
             Input::Osu(line) => self.add_osu(line),
             Input::Clocks(clocks) => {
                 if self.focused {
+                    if let Some(asleep) = clocks.gpu_asleep {
+                        self.gpu_sleep.push_back(asleep);
+                        if self.gpu_sleep.len() > SLEEP_SAMPLES {
+                            self.gpu_sleep.pop_front();
+                        }
+                    }
                     self.on_battery |= clocks.on_battery == Some(true);
                     self.hottest.0 = self.hottest.0.max(clocks.cpu_temperature);
                     self.hottest.1 = self.hottest.1.max(clocks.gpu_temperature);
@@ -980,6 +998,28 @@ mod tests {
             let latency = session.typical_latency().unwrap();
             assert!((3.7..3.9).contains(&latency), "{latency}");
         }
+    }
+
+    #[test]
+    fn tells_when_the_gpu_sleeps_between_frames() {
+        let mut session = play(&Simulation::default().run(&story("smooth")));
+        let mut sample = |asleep: Option<bool>, times: usize| {
+            for _ in 0..times {
+                session.add(Input::Clocks(Clocks {
+                    gpu_asleep: asleep,
+                    ..Clocks::default()
+                }));
+            }
+            session.gpu_sleeps()
+        };
+        assert!(!sample(None, 40));
+        assert!(!sample(Some(false), 40));
+        // Such as while a map loads.
+        assert!(!sample(Some(true), 2));
+        assert!(!sample(Some(false), 10));
+        assert!(sample(Some(true), 3));
+        // After the user turned it off.
+        assert!(!sample(Some(false), 30));
     }
 
     #[test]

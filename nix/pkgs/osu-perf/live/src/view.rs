@@ -1354,6 +1354,17 @@ impl View<'_> {
             }
             items.push(("clocks", text, false));
         }
+        if session.gpu_sleeps() {
+            let mut text = "the GPU sleeps between frames, so each one takes longer".to_owned();
+            if let Some(device) = now.and_then(|now| now.gpu_device.as_deref()) {
+                text += ". To keep it awake until a reboot:\n";
+                // The file takes a binary number: 0 forbids the sleep.
+                text += &format!(
+                    r"printf '\0\0\0\0' | sudo tee /sys/kernel/debug/dri/{device}/amdgpu_gfxoff"
+                );
+            }
+            items.push(("sleep", text, true));
+        }
         if !parts.is_empty() {
             let is_hot = [session.hottest.0, session.hottest.1]
                 .iter()
@@ -1384,13 +1395,21 @@ impl View<'_> {
         let count = items.len();
         for (i, (name, text, tip)) in items.into_iter().enumerate() {
             let branch = if i + 1 == count { "└─" } else { "├─" };
-            let mut line = Line::plain(format!("  {branch} {name:<9}"));
-            if tip {
-                line.push(format!("💡 {text}"), color(Color::Tip));
-            } else {
-                line.push(text, PLAIN);
+            let below = if i + 1 == count { " " } else { "│" };
+            for (row, text) in text.lines().enumerate() {
+                let start = if row == 0 {
+                    format!("  {branch} {name:<9}")
+                } else {
+                    format!("  {below}{:14}", "")
+                };
+                let mut line = Line::plain(start);
+                match (tip, row) {
+                    (true, 0) => line.push(format!("💡 {text}"), color(Color::Tip)),
+                    (true, _) => line.push(text, color(Color::Tip)),
+                    (false, _) => line.push(text, PLAIN),
+                }
+                lines.push(line);
             }
-            lines.push(line);
         }
         lines
     }
