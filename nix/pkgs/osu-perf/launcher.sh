@@ -59,6 +59,7 @@ DEFAULT_UPDATE_RATE=1000
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
 # The frame log of the Frame log row. osu empties it at each start.
 FRAME_LOG="${XDG_CACHE_HOME:-$HOME/.cache}/osu-perf/frames.jsonl"
+LAST_SESSION="${FRAME_LOG%/*}/last-session.jsonl"
 
 info() { printf 'osu-perf: %s\n' "$*" >&2; }
 die() {
@@ -2243,7 +2244,9 @@ fi
 live="" osu_log=""
 if [ -n "$LIVE_VIEW" ]; then
   ready="$(mktemp)"
-  env --default-signal=INT,QUIT "$DOCTOR" --live --ready "$ready" <&0 &
+  record=()
+  if mkdir -p "${LAST_SESSION%/*}" && touch "$LAST_SESSION"; then record=(--record "$LAST_SESSION"); fi
+  env --default-signal=INT,QUIT "$DOCTOR" --live "${record[@]}" --ready "$ready" <&0 &
   live=$!
   while [ ! -s "$ready" ] && kill -0 "$live" 2>/dev/null; do sleep 0.1; done
   if [ -s "$ready" ]; then
@@ -2280,6 +2283,7 @@ if [ -n "$live" ]; then
   while kill -0 "$live" 2>/dev/null; do
     wait "$live" || true
   done
+  [ "${#record[@]}" = 0 ] || info "the session is in $(tilde "$LAST_SESSION") until the next one. To see it again: osu-perf doctor --live FILE"
   if [ "$status" != 0 ]; then
     info "the end of osu's output, from $(tilde "$osu_log"):"
     tail -n 15 "$osu_log" >&2 || true
