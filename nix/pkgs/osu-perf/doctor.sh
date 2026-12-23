@@ -272,17 +272,21 @@ if [ -d /sys/devices/system/cpu/cpufreq ]; then
 fi
 
 # amdgpu's power level. With frame pacing the GPU idles between frames and
-# clocks down, so each frame takes longer on it.
+# clocks down, so each frame takes longer on it. "high" keeps the clocks up, but only the
+# profile levels also stop the GPU from sleeping (GFXOFF).
 for file in /sys/class/drm/card*/device/power_dpm_force_performance_level; do
   [ -r "$file" ] || continue
   card="${file#/sys/class/drm/}" card="${card%%/*}"
   level="$(read_file "$file")"
-  if [ "$level" = auto ]; then
-    report info "GPU clocks" "$card: auto. With frame pacing the GPU idles between frames and can clock down,
-so each frame takes longer on it" "while osu runs: echo high | sudo tee $file"
-  else
-    report ok "GPU clocks" "$card: $level"
-  fi
+  hint="while osu runs: echo profile_peak | sudo tee $file
+afterwards: echo auto | sudo tee $file"
+  case "$level" in
+    auto) report info "GPU clocks" "$card: auto. With frame pacing the GPU idles between frames and can clock down
+or sleep, so each frame takes longer on it" "$hint" ;;
+    high) report info "GPU clocks" "$card: high. The clocks stay up, but at low refresh rates (such as 60 Hz) the GPU
+can still sleep between frames, so each frame takes longer on it. profile_peak also prevents that" "$hint" ;;
+    *) report ok "GPU clocks" "$card: $level" ;;
+  esac
 done
 
 for supply in /sys/class/power_supply/*/; do
