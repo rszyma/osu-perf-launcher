@@ -295,7 +295,8 @@ fn gpu_mhz(card: &Path) -> Option<u32> {
     let monitors = fs::read_dir(card.join("device/hwmon")).ok()?.flatten();
     let mut clocks = monitors.filter_map(|monitor| read(&monitor.path().join("freq1_input")));
     let hz: u64 = clocks.next()?.parse().ok()?;
-    Some((hz / 1_000_000) as u32)
+    // It is 0 while the GPU sleeps between two frames.
+    (hz > 0).then_some((hz / 1_000_000) as u32)
 }
 
 #[cfg(test)]
