@@ -32,7 +32,7 @@ const IS_WORK: [bool; STEPS] = [true, false, true, true, false, true, false];
 const CPU_TIP: &str =
     "echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor";
 const GPU_TIP: &str =
-    "echo profile_peak | sudo tee /sys/class/drm/card*/device/power_dpm_force_performance_level";
+    "echo high | sudo tee /sys/class/drm/card*/device/power_dpm_force_performance_level";
 const WATCH_TIP: &str = "to see what the kernel did: osu-perf doctor --watch";
 
 #[derive(Debug, Clone, Copy)]
@@ -1358,8 +1358,9 @@ impl View<'_> {
             let mut text = "the GPU sleeps between frames, so each one takes longer".to_owned();
             if let Some(device) = now.and_then(|now| now.gpu_device.as_deref()) {
                 text += ". To keep it awake until a reboot:\n";
+                // The file takes a binary number: 0 forbids the sleep.
                 text += &format!(
-                    "echo profile_peak | sudo tee /sys/bus/pci/devices/{device}/power_dpm_force_performance_level"
+                    r"printf '\0\0\0\0' | sudo tee /sys/kernel/debug/dri/{device}/amdgpu_gfxoff"
                 );
             }
             items.push(("sleep", text, true));
