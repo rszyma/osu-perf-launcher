@@ -381,20 +381,21 @@ else
   detail="renice=$renice, desiredgov=$governor, pin_cores=$pin${park:+, park_cores=$park}"
   notes="" ini_general="" ini_cpu="" hint=""
 
+  # When all cores are the same, gamemode lets osu use all of them, so there is nothing to tell.
   if [ "$pinning" = auto ]; then
-    status=info ini_cpu=$'\n[cpu]\npin_cores=no'
-    clocks_known=0
-    for file in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
-      [ ! -e "$file" ] || clocks_known=1
-    done
-    if [ "$clocks_known" = 1 ]; then
-      notes+=$'\n'"pin_cores: gamemode picks the cores which osu may use, and on some CPUs it picks too few"
-    else
+    l3_sizes="$({ cat /sys/devices/system/cpu/cpu[0-9]*/cache/index3/size 2>/dev/null || true; } | sort -u | wc -l)"
+    clocks="$({ cat /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq 2>/dev/null || true; } | sort -n |
+      awk 'NR == 1 { min = $1 } { max = $1 } END { print !NR ? "unknown" : min * 1.1 < max ? "mixed" : "same" }')"
+    if [ -e /sys/devices/cpu_core/cpus ] || [ "$l3_sizes" -gt 1 ] || [ "$clocks" = mixed ]; then
+      status=info
+      notes+=$'\n'"pin_cores: this CPU has different kinds of cores, and gamemode lets osu use only those which it takes for the best"
+    elif [ "$clocks" = unknown ]; then
       # gamemode issue 582.
       status=warn
       notes+=$'\n'"pin_cores: gamemode picks the cores which osu may use by their clocks. This system does not report
 the clocks, so gamemode can pin osu to a few random cores"
     fi
+    [ "$status" = ok ] || ini_cpu=$'\n[cpu]\npin_cores=no'
   fi
 
   # gamemode compares the energy use of the "uncore" domain (the integrated GPU) with "core".
