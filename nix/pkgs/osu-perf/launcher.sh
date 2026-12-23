@@ -477,8 +477,7 @@ load() {
       keydelay) VAL[$id]=1 ;;
       # Compositors without the protocol ignore it: the pacer then works as with it off.
       deadline) VAL[$id]=1 ;;
-      # New, and not tried much yet.
-      fresh) VAL[$id]=0 ;;
+      fresh) VAL[$id]=1 ;;
       prefix) VAL[$id]=none ;;
       volume) VAL[$id]=desktop ;;
       *) VAL[$id]="unset" ;;
