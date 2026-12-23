@@ -272,8 +272,11 @@ to find the deadline, or to follow it when the compositor changes it.
 Only niri with the xx_presentation_deadline_v1 patch reports its deadline so far: an experimental protocol,
 until the content_update_deadline event (wayland-protocols merge request 454) is part of Wayland.
 Other compositors ignore it, and the pacer works as with it off."
-  [gamemode]="gamemoded applies the settings of its config while osu runs, for example the CPU governor and the GPU performance level.
-Its renice and ioprio settings also apply to osu."
+  [gamemode]="gamemoded applies the settings of its config while osu runs, for example the CPU governor.
+Its renice and ioprio settings also apply to osu.
+
+It is off by default, because gamemode's default config can pin osu to a few CPU cores.
+\`osu-perf doctor\` shows the config, and which cores osu got."
   [prefix]="A command which starts osu, for example mangohud, taskset -c 2-5, or env VAR=value.
 osu's command goes after it as its arguments, as with %command% in Steam's launch options:
 COMMAND gamemoderun alsaforce -- osu! ARGS (gamemoderun only with the Gamemode row on).
@@ -468,7 +471,8 @@ load() {
         ;;
       # Unset, the patched osu-framework turns it on.
       pacing) if have_terminal; then VAL[$id]=1; else VAL[$id]=""; fi ;;
-      gamemode) VAL[$id]=1 ;;
+      # Its default config can pin osu to a few cores (pin_cores).
+      gamemode) VAL[$id]=0 ;;
       # Most cards need at least 2.
       periods) VAL[$id]=2 ;;
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.

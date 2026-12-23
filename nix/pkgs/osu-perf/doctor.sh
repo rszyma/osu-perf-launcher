@@ -92,6 +92,21 @@ read_file() { cat "$1" 2>/dev/null || true; }
 config="$(zcat /proc/config.gz 2>/dev/null || true)"
 config_value() { sed -n "s/^$1=//p" <<<"$config"; }
 
+if [ -z "$pid" ]; then
+  for comm in /proc/[0-9]*/comm; do
+    if [ "$(read_file "$comm")" = 'osu!' ]; then
+      pid="${comm#/proc/}" pid="${pid%/comm}"
+      break
+    fi
+  done
+fi
+[ -d "/proc/$pid" ] || pid=""
+# Whether osu runs under gamemoderun: 1, 0, or empty if it does not run or is another user's.
+under_gamemode=""
+if [ -n "$pid" ] && maps="$(cat "/proc/$pid/maps" 2>/dev/null)"; then
+  if [[ $maps == *libgamemodeauto* ]]; then under_gamemode=1; else under_gamemode=0; fi
+fi
+
 # --- system -----------------------------------------------------------------
 
 section System
@@ -169,12 +184,13 @@ else
     "threads with a real-time policy get no slack"
 fi
 
+drivers=""
 if [ -d /sys/devices/system/cpu/cpufreq ]; then
   # Not every driver has every file.
   uniq_of() { { cat /sys/devices/system/cpu/cpufreq/policy*/"$1" 2>/dev/null || true; } | sort -u | paste -sd/; }
   drivers="$(uniq_of scaling_driver)" governors="$(uniq_of scaling_governor)" epps="$(uniq_of energy_performance_preference)"
   detail="$drivers with the $governors governor${epps:+, energy preference $epps}"
-  hint="gamemode's default config switches to the performance governor while a game runs"
+  hint="while osu runs: echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor"
   # intel_pstate and amd-pstate-epp pick the clock themselves under "powersave",
   # by the energy preference; other drivers run at the lowest clock.
   if [[ /$governors/ == */powersave/* ]] && [[ $drivers != intel_pstate && $drivers != amd-pstate-epp ]]; then
@@ -196,29 +212,132 @@ for file in /sys/class/drm/card*/device/power_dpm_force_performance_level; do
   level="$(read_file "$file")"
   if [ "$level" = auto ]; then
     report info "GPU clocks" "$card: auto. With frame pacing the GPU idles between frames and can clock down,
-so each frame takes longer on it" "while osu runs: echo high | sudo tee $file
-(for example from gamemode's start and end scripts)"
+so each frame takes longer on it" "while osu runs: echo high | sudo tee $file"
   else
     report ok "GPU clocks" "$card: $level"
   fi
 done
 
-if command -v gamemoderun >/dev/null; then
-  # Later files override earlier ones.
-  ini_value() {
-    { cat /etc/gamemode.ini "${XDG_CONFIG_HOME:-$HOME/.config}/gamemode.ini" 2>/dev/null || true; } |
-      sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" | tail -n 1
-  }
-  renice="$(ini_value renice)" governor="$(ini_value desiredgov)"
-  detail="renice=${renice:-0}, desiredgov=${governor:-performance}"
-  if [[ ${renice:-0} =~ ^[1-9][0-9]*$ ]]; then
-    report ok Gamemode "$detail"
-  else
-    report info Gamemode "$detail: osu keeps the nice value of the other programs" \
-      "renice = 10 in the [general] section gives osu nice -10, so other programs take less CPU from it"
-  fi
+# Prints "section.key=value" for the lines of gamemode.ini files, read as gamemode does (with
+# inih): a comment starts with ; or #, or with " ;" after a value, and an indented line is
+# another value of the key before it.
+gamemode_ini() {
+  awk '
+    function put(key, value) {
+      sub(/[ \t]+;.*/, "", value)
+      # gamemode ignores numbers which it cannot parse.
+      if (key == "general.renice" && value !~ /^[+-]?[0-9]+$/) return
+      if (key == "general.igpu_power_threshold" && value !~ /^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$/) return
+      print key "=" value
+    }
+    FNR == 1 { section = name = "" }
+    { indented = /^[ \t]/; gsub(/^[ \t]+|[ \t\r]+$/, "") }
+    /^$/ || /^[;#]/ { next }
+    indented && name != "" { put(section "." name, $0); next }
+    /^\[/ { if (match($0, /\]/)) { section = substr($0, 2, RSTART - 2); name = "" }; next }
+    match($0, /[=:]/) {
+      name = substr($0, 1, RSTART - 1)
+      value = substr($0, RSTART + 1)
+      sub(/[ \t]+$/, "", name)
+      sub(/^[ \t]+/, "", value)
+      put(section "." name, value)
+    }' "$@"
+}
+
+pinning=off # how gamemode pins osu to cores: off, auto, or list
+gamemode_user_ini="${XDG_CONFIG_HOME:-$HOME/.config}/gamemode.ini"
+gamemoderun="$(command -v gamemoderun || true)"
+if [ -z "$gamemoderun" ] && [ "$under_gamemode" != 1 ]; then
+  report ok Gamemode "not installed, and osu does not need it"
 else
-  report info Gamemode "gamemoderun not found" "on NixOS: programs.gamemode.enable = true"
+  # Later files override earlier ones: the package's, the system's, the user's, and the one in
+  # the directory of gamemoded, which is the home directory under systemd.
+  files=()
+  [ -z "$gamemoderun" ] || gamemoderun="$(readlink -f "$gamemoderun")"
+  for file in "${gamemoderun%/bin/*}/share/gamemode/gamemode.ini" /etc/gamemode.ini "$gamemode_user_ini" "$HOME/gamemode.ini"; do
+    [ ! -r "$file" ] || files+=("$file")
+  done
+  declare -A gm=()
+  if [ "${#files[@]}" -gt 0 ]; then
+    while IFS= read -r line; do gm[${line%%=*}]="${line#*=}"; done < <(gamemode_ini "${files[@]}")
+  fi
+  renice="${gm[general.renice]:-0}" governor="${gm[general.desiredgov]:-performance}"
+  pin="${gm[cpu.pin_cores]:-}" park="${gm[cpu.park_cores]:-}"
+  [[ ${park,,} != no && ${park,,} != false && $park != 0 ]] || park=""
+  case "${pin,,}" in
+    no | false | 0) ;;
+    yes | true | 1) pinning=auto park="" ;;
+    # Pinning is the default, unless parking (taking the other cores offline) is on.
+    "") [ -n "$park" ] || pinning=auto ;;
+    *) pinning=list park="" ;;
+  esac
+  if [ -z "$pin" ]; then
+    if [ -n "$park" ]; then pin="no (park_cores replaces it)"; else pin="yes (default)"; fi
+  fi
+  status=ok
+  detail="renice=$renice, desiredgov=$governor, pin_cores=$pin${park:+, park_cores=$park}"
+  notes="" ini_general="" ini_cpu="" hint=""
+
+  if [ "$pinning" = auto ]; then
+    status=info ini_cpu=$'\n[cpu]\npin_cores=no'
+    clocks_known=0
+    for file in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+      [ ! -e "$file" ] || clocks_known=1
+    done
+    if [ "$clocks_known" = 1 ]; then
+      notes+=$'\n'"pin_cores: gamemode picks the cores which osu may use, and on some CPUs it picks too few"
+    else
+      # gamemode issue 582.
+      status=warn
+      notes+=$'\n'"pin_cores: gamemode picks the cores which osu may use by their clocks. This system does not report
+the clocks, so gamemode can pin osu to a few random cores"
+    fi
+  fi
+
+  # gamemode compares the energy use of the "uncore" domain (the integrated GPU) with "core".
+  has_uncore=0 energy_readable=1
+  for domain in /sys/class/powercap/intel-rapl/intel-rapl:0/intel-rapl:0:*; do
+    case "$(read_file "$domain/name")" in
+      uncore) has_uncore=1 ;;
+      core) ;;
+      *) continue ;;
+    esac
+    [ -r "$domain/energy_uj" ] || energy_readable=0
+  done
+  if [ "$has_uncore" = 1 ]; then
+    igpu_governor="${gm[general.igpu_desiredgov]:-powersave}" threshold="${gm[general.igpu_power_threshold]:-0.3}"
+    detail+=", igpu_desiredgov=$igpu_governor, igpu_power_threshold=$threshold"
+    # gamemode's code turns a negative threshold, its documented way to turn the rule off, into 1.
+    # Only 10000 and more turn it off.
+    limit="$(awk -v t="$threshold" 'BEGIN { if (t < 0) print 1; else if (t < 10000) print t }')"
+    if [ -z "$limit" ] || [ "$igpu_governor" = "$governor" ]; then
+      :
+    elif [ "$energy_readable" = 0 ]; then
+      notes+=$'\n'"igpu_desiredgov: has no effect, as only root can read the energy use here"
+    else
+      ini_general=$'\n[general]\nigpu_desiredgov='"$governor"
+      notes+=$'\n'"igpu_desiredgov: gamemode switches the CPU to $igpu_governor when the integrated GPU uses more than $limit times the energy of the CPU cores"
+      [[ $threshold != -* ]] || notes+=$'\n'"igpu_power_threshold: a negative value does not turn this off, but 10000 does"
+      if [ "$igpu_governor" = powersave ] && [ -n "$drivers" ] && [ "$drivers" != intel_pstate ]; then
+        status=warn
+        notes+=$'\n'"with $drivers, powersave is the lowest clock"
+      else
+        [ "$status" = warn ] || status=info
+      fi
+    fi
+  fi
+  [ -z "$ini_general$ini_cpu" ] || hint="add to $gamemode_user_ini:$ini_general$ini_cpu"
+  if [[ ! $renice =~ ^\+?0*([1-9]|1[0-9]|20)$ ]]; then
+    [ "$status" = warn ] || status=info
+    notes+=$'\n'"renice: osu keeps the nice value of the other programs"
+    hint="renice=10 in the [general] section gives osu nice -10, so other programs take less CPU from it${hint:+$'\n'$hint}"
+  fi
+  if [ "$under_gamemode" = 0 ]; then
+    report ok Gamemode "$detail
+osu runs without gamemode, so these settings do not apply to it"
+  else
+    report "$status" Gamemode "$detail$notes" "$hint"
+  fi
 fi
 
 # osu-framework asks for no real-time priority and no nice value, so the limits
@@ -360,14 +479,6 @@ not_checked() {
 # --- a running osu ----------------------------------------------------------
 
 if [ -z "$pid" ]; then
-  for comm in /proc/[0-9]*/comm; do
-    if [ "$(read_file "$comm")" = 'osu!' ]; then
-      pid="${comm#/proc/}" pid="${pid%/comm}"
-      break
-    fi
-  done
-fi
-if [ -z "$pid" ] || [ ! -d "/proc/$pid" ]; then
   section osu
   report info "Not running" "start osu and run this again to check what it got"
   not_checked
@@ -401,6 +512,7 @@ fi
 # The patched osu-framework asks for a 0.5 ms slice for the game threads and BASS's threads.
 lines="" default_slice="" short_slice=0 missing="" others="" baseline_nice="" main_nice="" lost_nice=""
 declare -A bass_count=()
+core_names=() core_lists=()
 bass_order=() other_names=() other_policies=() other_nices=() other_scheds=()
 
 # Sets thread_desc to "SCHED, slice N ms" for TASK, and notes NAME in default_slice
@@ -462,6 +574,10 @@ for tid in $(printf '%s\n' "/proc/$pid"/task/* | sed 's|.*/||' | sort -n); do
   if [ -n "$short" ]; then
     describe_thread "$short" "$sched" "$policy" "$task"
     lines+="$(printf '%-6s  %s' "$short" "$thread_desc")"$'\n'
+    if [ "$short" != Audio ]; then
+      core_names+=("$short")
+      core_lists+=("$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$task/status" 2>/dev/null || true)")
+    fi
     if [ "$policy" = 0 ]; then
       case "$short" in
         Input) main_nice="$nice" ;;
@@ -514,6 +630,61 @@ else
   fi
 fi
 
+# The CPUs which the threads may use.
+# expand_cpus LIST: sets cpus to the numbers in a list such as "0-7,16".
+expand_cpus() {
+  local ranges range i
+  cpus=()
+  IFS=, read -ra ranges <<<"$1"
+  for range in "${ranges[@]}"; do
+    for ((i = ${range%-*}; i <= ${range#*-}; i++)); do cpus+=("$i"); done
+  done
+}
+online_list="$(read_file /sys/devices/system/cpu/online)"
+expand_cpus "$online_list"
+online_cpus=("${cpus[@]}")
+declare -A is_online=()
+for cpu in "${online_cpus[@]}"; do is_online[$cpu]=1; done
+total="${#online_cpus[@]}" fewest="$total" same=1 lines=""
+for i in "${!core_names[@]}"; do
+  [ -n "${core_lists[$i]}" ] || continue
+  # The list can also have CPUs which are not online.
+  expand_cpus "${core_lists[$i]}"
+  count=0
+  for cpu in "${cpus[@]}"; do [ -z "${is_online[$cpu]:-}" ] || count=$((count + 1)); done
+  [ "$count" -ge "$fewest" ] || fewest="$count"
+  [ "${core_lists[$i]}" = "${core_lists[0]}" ] || same=0
+  lines+="$(printf '%-6s  %s of %s CPUs: %s' "${core_names[$i]}" "$count" "$total" "${core_lists[$i]}")"$'\n'
+done
+if [ -z "$lines" ]; then
+  report info "CPU cores" "cannot read which ones osu may use"
+elif [ "$fewest" = "$total" ]; then
+  report ok "CPU cores" "osu may use all $total CPUs"
+else
+  if [ "$same" = 1 ]; then
+    detail="osu may use only $fewest of $total CPUs: ${core_lists[0]}"
+  else
+    detail="osu may not use all CPUs"$'\n'"${lines%$'\n'}"
+  fi
+  if [ "$under_gamemode" = 1 ] && [ "$pinning" != off ]; then
+    hint="gamemode's pin_cores does this. Add to $gamemode_user_ini:"$'\n[cpu]\npin_cores=no'
+  else
+    hint="something limits it: taskset, a cgroup, or the command prefix in the launcher"
+  fi
+  # Hybrid CPUs have fast and slow cores, and some X3D CPUs have more L3 cache on one half.
+  mixed=0
+  [ ! -e /sys/devices/cpu_atom ] || mixed=1
+  l3_sizes="$({ cat /sys/devices/system/cpu/cpu[0-9]*/cache/index3/size 2>/dev/null || true; } | sort -u | wc -l)"
+  [ "$l3_sizes" -le 1 ] || mixed=1
+  if [ "$mixed" = 1 ] && [ "$fewest" -ge 8 ]; then
+    report info "CPU cores" "$detail
+this CPU has different kinds of cores, so this can be on purpose" "$hint"
+  else
+    report warn "CPU cores" "$detail
+osu's threads and other programs share these, so a thread can wait for a free one" "$hint"
+  fi
+fi
+
 # The playback devices which osu has open, and the parameters the cards got.
 found=0
 for fd in "/proc/$pid"/fd/*; do
@@ -563,10 +734,10 @@ if [ "$found" = 0 ]; then
     "pick the card in the launcher, which gives it to osu alone"
 fi
 
-if grep -q libgamemodeauto "/proc/$pid/maps" 2>/dev/null; then
-  report ok Gamemode "osu runs under gamemoderun"
-else
-  report info Gamemode "osu does not run under gamemoderun" "turn on Gamemode in the launcher"
-fi
+case "$under_gamemode" in
+  1) report ok Gamemode "osu runs under gamemoderun" ;;
+  0) report ok Gamemode "osu runs without gamemode, which is fine" ;;
+  *) report info Gamemode "cannot tell if osu runs under gamemoderun (another user's process?)" ;;
+esac
 
 not_checked
