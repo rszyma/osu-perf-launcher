@@ -381,7 +381,7 @@ if [ -z "$environ" ]; then
   report info Variables "cannot read them (another user's process?)"
 else
   none="none of the launcher's"
-  set_vars="$({ grep -E '^(OSU_FRAMEWORK_(MAXIMUM_FPS|KEY_DELAY|FRAME_PACING|FRAME_PACING_MAX_SLOTS|FRAME_PACING_DEADLINE|GPU_FENCE)|ALSAFORCE_(RATE|PERIOD|BUFFER)|SDL_VIDEO_?DRIVER)=' <<<"$environ" || true; } | paste -sd' ')"
+  set_vars="$({ grep -E '^(OSU_FRAMEWORK_(MAXIMUM_FPS|KEY_DELAY|FRAME_PACING|FRAME_PACING_MAX_SLOTS|FRAME_PACING_DEADLINE|FRAME_PACING_WAKE_UPDATE|GPU_FENCE)|ALSAFORCE_(RATE|PERIOD|BUFFER)|SDL_VIDEO_?DRIVER)=' <<<"$environ" || true; } | paste -sd' ')"
   if grep -q '^SDL_VIDEO_DRIVER=' <<<"$environ"; then
     osu_driver="$(env_of SDL_VIDEO_DRIVER)"
   else

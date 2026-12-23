@@ -116,32 +116,33 @@ done < <(list_devices)
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
 BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
-RUNTIME_IDS=(video device volume rate period periods update keydelay pacing slots deadline gamemode prefix)
+RUNTIME_IDS=(video device volume rate period periods update keydelay pacing slots fresh deadline gamemode prefix)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="ALSA device" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
   [video]="Display protocol" [update]="Update rate" [keydelay]="Click delay" [pacing]="Frame pacing" [slots]="Frames per refresh"
-  [deadline]="Compositor deadline" [gamemode]="Gamemode" [prefix]="Command prefix"
+  [fresh]="Fresh input" [deadline]="Compositor deadline" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="audio device" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [video]="display protocol" [update]="update rate" [keydelay]="click delay" [pacing]="frame pacing" [slots]="frames per refresh"
-  [deadline]="compositor deadline" [gamemode]="gamemode" [prefix]="command prefix"
+  [fresh]="fresh input" [deadline]="compositor deadline" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
 declare -A ROW_TITLE=([volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
-  [deadline]="└ Compositor deadline")
+  [fresh]="├ Fresh input" [deadline]="└ Compositor deadline")
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
 # fixes the periods (see load).
 declare -A ENV_VAR=(
   [device]=OSU_PERF_LAUNCHER_CARD [volume]=OSU_PERF_LAUNCHER_VOLUME [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
   [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [keydelay]=OSU_FRAMEWORK_KEY_DELAY [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [deadline]=OSU_FRAMEWORK_FRAME_PACING_DEADLINE
+  [fresh]=OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE
   [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE [prefix]=OSU_PERF_LAUNCHER_PREFIX
 )
 # The files of the remembered picks.
@@ -150,7 +151,7 @@ declare -A FILE=(
   [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
   [device]=soundcard [volume]=volume [rate]=rate [period]=period [periods]=periods
   [video]=display-protocol [update]=update-rate [keydelay]=click-delay [pacing]=frame-pacing [slots]=pacing-slots
-  [deadline]=pacing-deadline [gamemode]=gamemode [prefix]=command-prefix
+  [fresh]=pacing-fresh-input [deadline]=pacing-deadline [gamemode]=gamemode [prefix]=command-prefix
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
@@ -251,6 +252,16 @@ Raise it until they disappear.
 Note on VRR:
 If both your monitor and compositor support VRR, you should enable it, and then set this option to 1 and forget about it.
 That's because the types of frame delays/drops that the values >1 intend to fix just don't happen with VRR on."
+  [fresh]="Runs a game update right before each shown frame is drawn, so that the frame has the newest input.
+
+Without it, updates run on their own timer, and a frame takes the newest one, which is up to one update old
+(up to 1 ms at an update rate of 1000 Hz). That age also changes from frame to frame.
+
+The cursor, the hit objects and the judgement all use the same update, so they stay in step.
+It costs at most one more update per refresh. It helps less with a higher update rate.
+
+To compare, look for \"update age\" in osu's performance log: it shows how old the updates of the shown frames were,
+with this on and off. It needs osu's multi-threaded mode."
   [deadline]="Lets the frame pacer use the deadline which the compositor reports for each frame:
 how long before the refresh a frame must be ready to be shown at it.
 
@@ -284,7 +295,7 @@ check() {
     video) [[ $v == wayland || $v == x11 ]] ;;
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
     volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
-    pacing | deadline | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
+    pacing | fresh | deadline | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
     keydelay) [[ $v =~ ^(0|[1-9][0-9]?)$ ]] && [ "$v" -le 20 ] ;;
     prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
@@ -317,7 +328,7 @@ visible() {
     # Settings of the patched osu-framework: only the patched build gets them.
     update | keydelay) reads_framework_settings ;;
     pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
-    slots | deadline) reads_framework_settings && [ "$(video)" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
+    slots | fresh | deadline) reads_framework_settings && [ "$(video)" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
     gamemode) [ -z "$(no_gamemode)" ] ;;
     *) true ;;
   esac
@@ -337,7 +348,7 @@ unused_because() {
     pacing)
       if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
       ;;
-    slots | deadline)
+    slots | fresh | deadline)
       if ! reads_framework_settings; then
         echo "only for the patched osu"
       elif [ "$(video)" = x11 ]; then
@@ -466,6 +477,8 @@ load() {
       keydelay) VAL[$id]=1 ;;
       # Compositors without the protocol ignore it: the pacer then works as with it off.
       deadline) VAL[$id]=1 ;;
+      # New, and not tried much yet.
+      fresh) VAL[$id]=0 ;;
       prefix) VAL[$id]=none ;;
       volume) VAL[$id]=desktop ;;
       *) VAL[$id]="unset" ;;
@@ -522,8 +535,8 @@ label() {
       ;;
     *_src:tree:*) echo "$(tilde "${2#tree:}") (working tree)" ;;
     *_src:ref:*) echo "${2#ref:}" ;;
-    pacing:1 | deadline:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
-    pacing:0 | deadline:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
+    pacing:1 | fresh:1 | deadline:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
+    pacing:0 | fresh:0 | deadline:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
     # Unset shows osu's own value, which it then uses.
     rate:unset) echo "$DEFAULT_RATE Hz" ;;
     period:unset) echo "$DEFAULT_PERIOD_MS ms" ;;
@@ -566,6 +579,7 @@ about() {
     keydelay) echo "registers keyboard clicks slightly late, just like stable" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
+    fresh) echo "lower and more even input latency, by up to one game update" ;;
     deadline) echo "fewer late frames, with a compositor that tells its deadline (so far only a patched niri)" ;;
     gamemode) echo "runs osu with gamemode, which applies its performance settings while osu runs" ;;
     prefix) echo "a command to start osu with, e.g. mangohud or taskset" ;;
@@ -654,6 +668,8 @@ describe() {
     pacing:*) echo "a better VSync: latency like at 1000 fps or more, with only a few even frames per refresh" ;;
     slots:1) echo "limit FPS to monitor Hz; recommended to leave at 1; increase only if frames drop" ;;
     slots:*) echo "limit FPS to at most $v times monitor Hz (NOTE: values >1 not recommended unless frames are dropping)" ;;
+    fresh:1) echo "run a game update right before each shown frame" ;;
+    fresh:*) echo "run game updates on their own timer only" ;;
     deadline:1)
       if [ "$COMPOSITOR_DEADLINE" = unknown ]; then
         echo "use the compositor's deadline when it reports one"
@@ -698,7 +714,7 @@ choices() {
       check device "${VAL[device]}" || echo "${VAL[device]}"
       echo skip
       ;;
-    pacing | deadline | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
+    pacing | fresh | deadline | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
     volume)
       # Right makes it louder. A typed-in value takes its place among the others.
       echo desktop
@@ -2127,7 +2143,7 @@ remember_profile
 
 build
 
-for id in rate period video update keydelay pacing slots deadline; do
+for id in rate period video update keydelay pacing slots fresh deadline; do
   lock "$id" >/dev/null && continue
   if visible "$id" && is_number "${VAL[$id]}"; then
     export "${ENV_VAR[$id]}=${VAL[$id]}"
@@ -2164,6 +2180,7 @@ fi
 [ "${OSU_FRAMEWORK_KEY_DELAY:-0}" = 0 ] || info "registering keyboard clicks $OSU_FRAMEWORK_KEY_DELAY ms late, like stable"
 [ "${OSU_FRAMEWORK_FRAME_PACING:-}" != 0 ] || info "frame pacing off"
 [ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
+[ "${OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE:-}" != 1 ] || info "a game update runs right before each shown frame"
 [ "${OSU_FRAMEWORK_FRAME_PACING_DEADLINE:-}" != 1 ] || info "frame pacing uses the compositor's deadline if it reports one"
 
 run=("$ALSAFORCE" -- "$OSU_BIN" "$@")
