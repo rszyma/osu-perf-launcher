@@ -318,25 +318,22 @@ fn gpu_mhz(card: &Path) -> Option<u32> {
 
 /// amdgpu only.
 fn gpu_memory_mhz(card: &Path) -> Option<u32> {
-    // In Hz. Only discrete GPUs have it.
-    let mut monitors = fs::read_dir(card.join("device/hwmon")).ok()?.flatten();
-    if let Some(hz) = monitors.find_map(|monitor| read(&monitor.path().join("freq2_input"))) {
-        let mhz = hz.parse::<u64>().ok()? / 1_000_000;
-        return (mhz > 0).then_some(mhz as u32);
-    }
-    // pp_dpm_mclk marks the current level only if the clock matches it exactly.
-    memory_clock_in(&fs::read(card.join("device/gpu_metrics")).ok()?)
+    current_level(&read(&card.join("device/pp_dpm_mclk"))?)
 }
 
-/// current_uclk of the kernel's struct gpu_metrics_v2_1 to v2_4, which integrated GPUs have.
-fn memory_clock_in(metrics: &[u8]) -> Option<u32> {
-    let (format, content) = (*metrics.get(2)?, *metrics.get(3)?);
-    if format != 2 || !(1..=4).contains(&content) {
-        return None;
-    }
-    let mhz = u16::from_ne_bytes(metrics.get(80..82)?.try_into().ok()?);
-    // The kernel fills what it does not know with ones.
-    (mhz != 0 && mhz != u16::MAX).then_some(mhz.into())
+/// The clock of the level marked with a star, such as in "1: 1333Mhz *". A clock between the levels
+/// has its own line, without a number.
+fn current_level(levels: &str) -> Option<u32> {
+    let current = levels
+        .lines()
+        .find_map(|line| line.trim().strip_suffix('*'))?;
+    let clock = current.split_whitespace().last()?;
+    let mhz = clock
+        .to_ascii_lowercase()
+        .strip_suffix("mhz")?
+        .parse()
+        .ok()?;
+    (mhz > 0).then_some(mhz)
 }
 
 #[cfg(test)]
@@ -383,16 +380,14 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_memory_clock_from_the_metrics() {
-        let mut metrics = vec![0xff; 128];
-        metrics[..4].copy_from_slice(&[128, 0, 2, 2]);
-        assert_eq!(memory_clock_in(&metrics), None);
-        metrics[80..82].copy_from_slice(&1333u16.to_ne_bytes());
-        assert_eq!(memory_clock_in(&metrics), Some(1333));
-        assert_eq!(memory_clock_in(&metrics[..81]), None);
-        // Discrete GPUs have another layout.
-        metrics[2] = 1;
-        assert_eq!(memory_clock_in(&metrics), None);
+    fn reads_the_current_level_of_a_clock() {
+        assert_eq!(current_level("0: 400Mhz \n1: 1333Mhz *"), Some(1333));
+        assert_eq!(
+            current_level("0: 400Mhz \n1: 1333Mhz \n   1067Mhz *"),
+            Some(1067)
+        );
+        assert_eq!(current_level("0: 400Mhz \n1: 1333Mhz"), None);
+        assert_eq!(current_level(""), None);
     }
 
     #[test]
