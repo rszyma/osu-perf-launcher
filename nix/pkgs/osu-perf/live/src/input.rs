@@ -96,6 +96,8 @@ pub struct Clocks {
     /// In °C.
     pub cpu_temperature: Option<u32>,
     pub gpu_temperature: Option<u32>,
+    /// None without a battery.
+    pub on_battery: Option<bool>,
     /// amdgpu's power_dpm_force_performance_level.
     pub gpu_level: Option<String>,
     /// OSU_FRAMEWORK_KEY_DELAY of the game, in milliseconds.

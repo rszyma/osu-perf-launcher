@@ -285,6 +285,18 @@ so each frame takes longer on it" "while osu runs: echo high | sudo tee $file"
   fi
 done
 
+for supply in /sys/class/power_supply/*/; do
+  # The batteries of mice and headsets have the scope "Device".
+  if [ "$(read_file "${supply}type")" = Battery ] && [ "$(read_file "${supply}scope")" != Device ]; then
+    if [ "$(read_file "${supply}status")" = Discharging ]; then
+      report warn Power "on battery: many laptops then limit the CPU and the GPU, so frames take longer" "plug in the charger"
+    else
+      report ok Power "plugged in"
+    fi
+    break
+  fi
+done
+
 # Near its limit, a chip clocks down. The first sensor of these drivers is the whole chip.
 heat="" hot=""
 for file in /sys/class/hwmon/hwmon*/name; do

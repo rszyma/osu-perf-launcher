@@ -186,10 +186,26 @@ fn read_clocks(pid: Option<u32>, gpu: Option<&Path>) -> Clocks {
         energy_preference: cpufreq(any, "energy_performance_preference"),
         gpu_mhz: gpu.and_then(gpu_mhz),
         cpu_temperature: cpu_temperature(Path::new("/sys/class/hwmon")),
+        on_battery: on_battery(Path::new("/sys/class/power_supply")),
         gpu_temperature: gpu.and_then(|gpu| temperature_in(&gpu.join("device/hwmon"), |_| true)),
         gpu_level: gpu.and_then(|gpu| read(&gpu.join("device/power_dpm_force_performance_level"))),
         click_delay_ms: pid.and_then(click_delay),
     }
+}
+
+/// Whether the computer runs from its battery, if it has one.
+fn on_battery(supplies: &Path) -> Option<bool> {
+    let mut found = None;
+    for supply in fs::read_dir(supplies).ok()?.flatten() {
+        let file = |name: &str| read(&supply.path().join(name));
+        // The batteries of mice and headsets have the scope "Device".
+        if file("type").as_deref() == Some("Battery") && file("scope").as_deref() != Some("Device")
+        {
+            let discharging = file("status").as_deref() == Some("Discharging");
+            found = Some(found == Some(true) || discharging);
+        }
+    }
+    found
 }
 
 fn cpu_temperature(monitors: &Path) -> Option<u32> {
@@ -316,6 +332,29 @@ mod tests {
         }
         assert_eq!(cpu_temperature(&root), Some(93));
         assert_eq!(cpu_temperature(&root.join("missing")), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tells_the_battery_of_the_computer_from_others() {
+        let root = std::env::temp_dir().join(format!("osu-perf-power-{}", std::process::id()));
+        let supply = |name: &str, files: &[(&str, &str)]| {
+            fs::create_dir_all(root.join(name)).unwrap();
+            for (file, value) in files {
+                fs::write(root.join(name).join(file), format!("{value}\n")).unwrap();
+            }
+        };
+        let mouse = [
+            ("type", "Battery"),
+            ("scope", "Device"),
+            ("status", "Discharging"),
+        ];
+        supply("hidpp_battery_0", &mouse);
+        assert_eq!(on_battery(&root), None);
+        supply("BAT0", &[("type", "Battery"), ("status", "Charging")]);
+        assert_eq!(on_battery(&root), Some(false));
+        supply("BAT0", &[("status", "Discharging")]);
+        assert_eq!(on_battery(&root), Some(true));
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -1336,6 +1336,10 @@ impl View<'_> {
                 Some(format!("{name} {now} °C, up to {hottest}"))
             })
             .collect();
+        if session.on_battery {
+            let text = "on battery, so the CPU and the GPU can be slower";
+            items.push(("power", text.to_owned(), true));
+        }
         if !parts.is_empty() {
             let is_hot = [session.hottest.0, session.hottest.1]
                 .iter()

@@ -373,6 +373,8 @@ pub struct Session {
     clocks: VecDeque<Clocks>,
     /// The highest temperatures of the CPU and the GPU while the game had the focus, in °C.
     pub hottest: (Option<u32>, Option<u32>),
+    /// Whether the computer ran from its battery while the game had the focus.
+    pub on_battery: bool,
 
     pub frames: VecDeque<Frame>,
     pub seconds: Vec<Second>,
@@ -454,6 +456,7 @@ impl Session {
             Input::Osu(line) => self.add_osu(line),
             Input::Clocks(clocks) => {
                 if self.focused {
+                    self.on_battery |= clocks.on_battery == Some(true);
                     self.hottest.0 = self.hottest.0.max(clocks.cpu_temperature);
                     self.hottest.1 = self.hottest.1.max(clocks.gpu_temperature);
                 }
