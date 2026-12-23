@@ -21,8 +21,8 @@ const ZOOM_COLUMNS: usize = 60;
 const STEP_NAMES: [&str; STEPS] = [
     "updates",
     "waits to draw",
-    "draws",
-    "GPU works",
+    "CPU prepares",
+    "GPU draws",
     "frame waits",
     "renders",
     "waits for screen",
