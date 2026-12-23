@@ -285,6 +285,30 @@ so each frame takes longer on it" "while osu runs: echo high | sudo tee $file"
   fi
 done
 
+# Near its limit, a chip clocks down. The first sensor of these drivers is the whole chip.
+heat="" hot=""
+for file in /sys/class/hwmon/hwmon*/name; do
+  case "$(read_file "$file")" in
+    k10temp | zenpower | coretemp) chip=CPU ;;
+    amdgpu | xe | i915 | nouveau) chip=GPU ;;
+    *) continue ;;
+  esac
+  value="$(read_file "${file%/name}/temp1_input")"
+  [ -n "$value" ] || continue
+  limit="$(read_file "${file%/name}/temp1_crit")"
+  limit="${limit:-95000}"
+  heat+="${heat:+, }$chip $((value / 1000)) °C"
+  if [ "$value" -ge $((limit - 5000)) ]; then hot+="${hot:+ and the }$chip"; fi
+done
+if [ -n "$hot" ]; then
+  report warn Temperatures "$heat: the $hot can clock down from the heat, so frames take longer" \
+    "check the fans, and that nothing blocks the air"
+elif [ -n "$heat" ] && [ -z "$pid" ]; then
+  report ok Temperatures "$heat now. Check again after some maps, when it is warm"
+elif [ -n "$heat" ]; then
+  report ok Temperatures "$heat"
+fi
+
 # Prints "section.key=value" for the lines of gamemode.ini files, read as gamemode does (with
 # inih): a comment starts with ; or #, or with " ;" after a value, and an indented line is
 # another value of the key before it.

@@ -718,7 +718,10 @@ impl View<'_> {
         let clock = |second: &Second| second.clocks.as_ref()?.gpu_mhz;
         if let Some((late, good)) = self.clock_change(Cause::Gpu, clock) {
             let (late, good) = (thousands(late.into()), thousands(good.into()));
-            return Some(format!("it ran at {late} MHz, at {good} MHz otherwise"));
+            let hot = hot(self.session.hottest.1);
+            return Some(format!(
+                "it ran at {late} MHz, at {good} MHz otherwise{hot}"
+            ));
         }
         self.gpu_suspect()
             .map(|_| "probably its power level, auto lets it clock down".to_owned())
@@ -728,7 +731,10 @@ impl View<'_> {
         let clock = |second: &Second| second.clocks.as_ref()?.cpu_mhz;
         if let Some((late, good)) = self.clock_change(Cause::Cpu, clock) {
             let (late, good) = (thousands(late.into()), thousands(good.into()));
-            return Some(format!("it ran at {late} MHz, at {good} MHz otherwise"));
+            let hot = hot(self.session.hottest.0);
+            return Some(format!(
+                "it ran at {late} MHz, at {good} MHz otherwise{hot}"
+            ));
         }
         self.cpu_suspect()
             .map(|suspect| format!("probably {suspect}"))
@@ -1192,6 +1198,37 @@ impl View<'_> {
             format!("{mode}, headroom {headroom:.2} ms, {start}"),
             false,
         ));
+        let now = session.latest_clocks();
+        let temperatures = [
+            (
+                "CPU",
+                now.and_then(|now| now.cpu_temperature),
+                session.hottest.0,
+            ),
+            (
+                "GPU",
+                now.and_then(|now| now.gpu_temperature),
+                session.hottest.1,
+            ),
+        ];
+        let parts: Vec<String> = temperatures
+            .into_iter()
+            .filter_map(|(name, now, hottest)| {
+                let (now, hottest) = (now?, hottest?);
+                Some(format!("{name} {now} °C, up to {hottest}"))
+            })
+            .collect();
+        if !parts.is_empty() {
+            let is_hot = [session.hottest.0, session.hottest.1]
+                .iter()
+                .any(|hottest| !hot(*hottest).is_empty());
+            let text = if is_hot {
+                format!("{}: so hot, they can clock down", parts.join(", "))
+            } else {
+                parts.join(", ")
+            };
+            items.push(("heat", text, is_hot));
+        }
         if !session.checks.is_empty() {
             let warned = |check: &&Check| check.status == "warn" && !check.hint.is_empty();
             match session.checks.iter().filter(warned).count() as u32 {
@@ -1338,6 +1375,12 @@ pub fn ranked_frames(session: &Session, first: u64, seconds: u64, selected: u64)
     frames.retain(|frame| frame.full == full || frame.shown == selected);
     frames.sort_by_key(|frame| std::cmp::Reverse((frame.latency_us(full), frame.shown)));
     frames
+}
+
+/// Chips clock down near their limit, which is about 95 to 105 °C.
+fn hot(temperature: Option<u32>) -> String {
+    let hot = temperature.filter(|temperature| *temperature >= 90);
+    hot.map_or(String::new(), |hot| format!(", and got {hot} °C hot"))
 }
 
 fn freeze_reason(frame: &Frame) -> String {

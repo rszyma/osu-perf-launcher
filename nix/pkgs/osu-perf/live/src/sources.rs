@@ -182,9 +182,29 @@ fn read_clocks(pid: Option<u32>, gpu: Option<&Path>) -> Clocks {
         governor: cpufreq(any, "scaling_governor"),
         energy_preference: cpufreq(any, "energy_performance_preference"),
         gpu_mhz: gpu.and_then(gpu_mhz),
+        cpu_temperature: cpu_temperature(Path::new("/sys/class/hwmon")),
+        gpu_temperature: gpu.and_then(|gpu| temperature_in(&gpu.join("device/hwmon"), |_| true)),
         gpu_level: gpu.and_then(|gpu| read(&gpu.join("device/power_dpm_force_performance_level"))),
         click_delay_ms: pid.and_then(click_delay),
     }
+}
+
+fn cpu_temperature(monitors: &Path) -> Option<u32> {
+    let is_cpu = |name: &str| matches!(name, "k10temp" | "zenpower" | "coretemp");
+    temperature_in(monitors, is_cpu)
+}
+
+/// The first temperature, which is the one of the whole chip, of the first such monitor, in °C.
+fn temperature_in(monitors: &Path, wanted: impl Fn(&str) -> bool) -> Option<u32> {
+    let monitors = fs::read_dir(monitors).ok()?.flatten();
+    monitors
+        .filter(|monitor| read(&monitor.path().join("name")).is_some_and(|name| wanted(&name)))
+        .find_map(|monitor| {
+            read(&monitor.path().join("temp1_input"))?
+                .parse::<u32>()
+                .ok()
+        })
+        .map(|millidegrees| millidegrees / 1000)
 }
 
 fn monotonic_us() -> u64 {
@@ -280,6 +300,20 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    #[test]
+    fn reads_the_temperature_of_the_cpu() {
+        let root = std::env::temp_dir().join(format!("osu-perf-hwmon-{}", std::process::id()));
+        for (monitor, name, value) in [("hwmon0", "nvme", "30850"), ("hwmon1", "k10temp", "93625")]
+        {
+            fs::create_dir_all(root.join(monitor)).unwrap();
+            fs::write(root.join(monitor).join("name"), format!("{name}\n")).unwrap();
+            fs::write(root.join(monitor).join("temp1_input"), format!("{value}\n")).unwrap();
+        }
+        assert_eq!(cpu_temperature(&root), Some(93));
+        assert_eq!(cpu_temperature(&root.join("missing")), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn follows_a_log_which_starts_again() {

@@ -371,6 +371,8 @@ pub struct Session {
     last: Option<Frame>,
     break_ended: u64,
     clocks: VecDeque<Clocks>,
+    /// The highest temperatures of the CPU and the GPU while the game had the focus, in °C.
+    pub hottest: (Option<u32>, Option<u32>),
 
     pub frames: VecDeque<Frame>,
     pub seconds: Vec<Second>,
@@ -451,6 +453,10 @@ impl Session {
             Input::OsuHeader => self.osu_until = self.osu_until.max(1),
             Input::Osu(line) => self.add_osu(line),
             Input::Clocks(clocks) => {
+                if self.focused {
+                    self.hottest.0 = self.hottest.0.max(clocks.cpu_temperature);
+                    self.hottest.1 = self.hottest.1.max(clocks.gpu_temperature);
+                }
                 self.clocks.push_back(clocks);
                 if self.clocks.len() > 16 {
                     self.clocks.pop_front();

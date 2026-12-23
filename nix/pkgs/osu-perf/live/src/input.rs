@@ -93,6 +93,9 @@ pub struct Clocks {
     pub governor: Option<String>,
     pub energy_preference: Option<String>,
     pub gpu_mhz: Option<u32>,
+    /// In °C.
+    pub cpu_temperature: Option<u32>,
+    pub gpu_temperature: Option<u32>,
     /// amdgpu's power_dpm_force_performance_level.
     pub gpu_level: Option<String>,
     /// OSU_FRAMEWORK_KEY_DELAY of the game, in milliseconds.
