@@ -283,6 +283,7 @@ Only niri with the xx_presentation_deadline_v1 patch reports its deadline so far
 until the content_update_deadline event (wayland-protocols merge request 454) is part of Wayland.
 Other compositors ignore it, and the pacer works as with it off."
   [framelog]="osu writes down when each frame was updated, drawn and shown, in $(tilde "$FRAME_LOG").
+\"Launch with live view\" always turns it on. You need it here only to run \"osu-perf doctor --live\" yourself.
 \`osu-perf doctor --live\` reads it while you play. With it off, the live panel cannot tell the parts of osu apart.
 
 The file grows by about 100 MB per hour at 180 Hz. osu empties it at each start, so only the last session stays.
@@ -599,7 +600,7 @@ about() {
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     fresh) echo "lower and more even input latency, by up to one game update" ;;
     deadline) echo "fewer late frames, with a compositor that tells its deadline (so far only a patched niri)" ;;
-    framelog) echo "lets \`osu-perf doctor --live\` show which part of osu a stutter comes from" ;;
+    framelog) echo "only for \`osu-perf doctor --live\` in another terminal; Launch with live view has it on" ;;
     gamemode) echo "runs osu with gamemode, which applies its performance settings while osu runs" ;;
     prefix) echo "a command to start osu with, e.g. mangohud or taskset" ;;
   esac
