@@ -469,6 +469,31 @@ done
 report info "Priority limits" "osu's own threads may use $rtprio and $nicelimit; rtkit $rtkit.
 osu-framework asks for neither, so these matter only to tools which do it for osu"
 
+# The scheduling policy of niri's main thread, which starts each frame and handles the input.
+for comm in /proc/[0-9]*/comm; do
+  case "$(read_file "$comm")" in
+    niri | .niri-wrapped) ;;
+    *) continue ;;
+  esac
+  niri="${comm%/comm}"
+  # Not its clients, such as "niri msg".
+  mapfile -d "" -t args < <(read_file "$niri/cmdline")
+  [ "${args[1]:-}" != msg ] || continue
+  stat="$(read_file "$niri/stat")"
+  read -ra fields <<<"${stat##*) }"
+  case "${fields[38]:-}" in
+    "") ;;
+    1 | 2 | 6)
+      report ok "niri priority" "real-time: other programs do not delay its frames when the CPU is busy"
+      ;;
+    *)
+      report info "niri priority" "normal: on a busy CPU, other programs can delay its frames" \
+        "to try real-time priority until niri restarts: sudo chrt -R -r -p 5 ${niri#/proc/} (how much it helps is not measured)"
+      ;;
+  esac
+  break
+done
+
 # SDL3 reads SDL_VIDEO_DRIVER, and the SDL2 name SDL_VIDEODRIVER only when the first one is unset.
 # Of a list such as "x11,wayland", the first driver which starts wins.
 if [ -n "${SDL_VIDEO_DRIVER+x}" ]; then
