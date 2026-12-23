@@ -1084,14 +1084,15 @@ impl View<'_> {
         let end = ends.fold(total, f32::max).min(total * 2.5).max(0.01);
         let column = |ms: f32| (ms / end * columns as f32).round() as usize;
 
-        let head = format!("  {:<24}", "Steps of all frames, ms");
-        let mut lines = vec![Line::styled(head, BOLD).with(
-            format!(
-                "{:>10}{:>12}   █ work   ░ waiting   ━ longer in the slowest 1 %",
-                "typical", "slowest 1 %"
+        // The names of the columns are between the legend and the bars, which look alike.
+        let mut lines = vec![
+            Line::styled("  Steps of all frames, ms", BOLD)
+                .with("   █ work   ░ waiting   ━ longer in the slowest 1 %", DIM),
+            Line::styled(
+                format!("  {:<24}{:>10}{:>12}", "", "typical", "slowest 1 %"),
+                DIM,
             ),
-            DIM,
-        )];
+        ];
         for (prefix, name, typical, spread, step) in rows {
             let slow = slow(spread, typical);
             let mut line = self.step_line(prefix, name, typical, Some(slow));
@@ -1151,11 +1152,10 @@ impl View<'_> {
             .all(|note| WATERFALL_LEFT + WATERFALL + 4 + note.chars().count() <= self.width);
 
         let mut lines = vec![
-            Line::styled(format!("  {:<24}", "Steps of a frame, ms"), BOLD).with(
-                format!(
-                    "{:>10}{:>12}   {which}      █ work   ░ waiting",
-                    "typical", "this frame"
-                ),
+            Line::styled("  Steps of a frame, ms", BOLD)
+                .with(format!("   {which}   █ work   ░ waiting"), DIM),
+            Line::styled(
+                format!("  {:<24}{:>10}{:>12}", "", "typical", "this frame"),
                 DIM,
             ),
         ];
