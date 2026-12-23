@@ -320,6 +320,7 @@ impl View<'_> {
             let main = match main {
                 Some(Cause::Freeze) => "freezes",
                 Some(Cause::Game) => "the game is too slow",
+                Some(Cause::Missed) => "frames came just too late",
                 Some(Cause::Unknown) | None => "unknown",
                 Some(cause) => cause.name(),
             };
@@ -682,12 +683,14 @@ impl View<'_> {
                 let text = format!("{frames} shown late although niri was in time");
                 (text, Some(WATCH_TIP.to_owned()))
             }
+            Cause::Missed => {
+                let frames = plural(summary.count, "frame");
+                let text = format!("{frames} missed the refresh, although no step was slow");
+                (text, None)
+            }
             Cause::Unknown => {
                 let frames = plural(summary.count, "frame");
-                (
-                    format!("{frames} came just too late, no step was slow"),
-                    None,
-                )
+                (format!("{frames} came late, no step was slow"), None)
             }
         }
     }

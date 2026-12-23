@@ -41,17 +41,20 @@ pub enum Cause {
     Game,
     Niri,
     Display,
+    /// The frame was finished too late for its refresh, so a newer one replaced it.
+    Missed,
     Unknown,
 }
 
 impl Cause {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Freeze,
         Self::Gpu,
         Self::Cpu,
         Self::Game,
         Self::Niri,
         Self::Display,
+        Self::Missed,
         Self::Unknown,
     ];
 
@@ -63,6 +66,7 @@ impl Cause {
             Self::Game => "Slow game",
             Self::Niri => "Niri too slow",
             Self::Display => "Display late",
+            Self::Missed => "Just too late",
             Self::Unknown => "Unknown",
         }
     }
@@ -86,6 +90,8 @@ pub struct Frame {
     pub direct_scanout: bool,
     /// Whether osu!'s steps are known.
     pub full: bool,
+    /// Whether osu! made a frame around this one for a refresh which did not show it.
+    missed: bool,
     /// How long before `shown` each step started, in microseconds.
     starts: [u32; STEPS],
 }
@@ -119,6 +125,7 @@ impl Frame {
             after_break: false,
             direct_scanout: niri.direct_scanout,
             full: known.is_some(),
+            missed: false,
             starts,
         }
     }
@@ -350,6 +357,8 @@ pub struct Session {
     /// Frames of niri which wait for their osu! frame.
     waiting: VecDeque<(NiriFrame, u64)>,
     osu_frames: BTreeMap<u64, OsuFrame>,
+    /// The lines of osu! with frames which missed their refresh: when they start and end.
+    misses: VecDeque<(u64, u64)>,
     osu_until: u64,
     niri_until: u64,
     /// When another window had the focus, or frames are missing in the data.
@@ -563,6 +572,7 @@ impl Session {
                 wall: old.wall,
                 osu_frames: std::mem::take(&mut old.osu_frames),
                 osu_until: old.osu_until,
+                misses: std::mem::take(&mut old.misses),
                 niri_until: old.niri_until,
                 interruptions: std::mem::take(&mut old.interruptions),
                 last_numbers: std::mem::take(&mut old.last_numbers),
@@ -583,6 +593,13 @@ impl Session {
             self.made.0 += u64::from(line.made);
             self.made.1 += (time - self.osu_until).min(2 * SECOND);
         }
+        // With backup frames, there are always some which are not shown.
+        let refresh = u64::from(self.output.refresh_us);
+        let length = time.saturating_sub(self.osu_until);
+        let one_per_refresh = u64::from(line.made) * refresh <= length + length / 10 + refresh;
+        if line.discarded > 0 && refresh > 0 && one_per_refresh {
+            self.misses.push_back((self.osu_until, time));
+        }
         self.osu_until = time;
         self.missing += u64::from(line.dropped);
         for frame in line.frames {
@@ -601,6 +618,9 @@ impl Session {
         // They can only wait for frames of niri from the last seconds.
         let old = time.saturating_sub(20 * SECOND);
         self.osu_frames = self.osu_frames.split_off(&old);
+        while self.misses.front().is_some_and(|(_, end)| *end < old) {
+            self.misses.pop_front();
+        }
     }
 
     /// The osu! frame shown at the time, which both know in the same clock.
@@ -608,6 +628,13 @@ impl Session {
         let near = shown.saturating_sub(1)..=shown + 1;
         let key = *self.osu_frames.range(near).next()?.0;
         self.osu_frames.remove(&key)
+    }
+
+    /// Whether osu! made a frame around this time which missed its refresh.
+    fn has_miss(&self, shown: u64) -> bool {
+        // osu! learns of it a bit later, so it can be in the next line.
+        let mut misses = self.misses.iter();
+        misses.any(|(start, end)| (start.saturating_sub(SECOND / 10)..=*end).contains(&shown))
     }
 
     fn was_interrupted(&self, from: u64, to: u64) -> bool {
@@ -640,7 +667,11 @@ impl Session {
                 .into_iter()
                 .map(|(frame, ready)| {
                     let osu = self.take_osu_frame(frame.shown_us);
-                    Frame::new(&frame, ready, osu.as_ref())
+                    let missed = self.has_miss(frame.shown_us);
+                    Frame {
+                        missed,
+                        ..Frame::new(&frame, ready, osu.as_ref())
+                    }
                 })
                 .collect();
             self.finish_second(second, frames);
@@ -812,6 +843,9 @@ impl Session {
                 Cause::Cpu
             };
         }
+        if frame.missed {
+            return Cause::Missed;
+        }
         Cause::Unknown
     }
 }
@@ -897,6 +931,7 @@ mod tests {
                 (Story::SlowCpu, Cause::Cpu),
                 (Story::Niri, Cause::Niri),
                 (Story::Display, Cause::Display),
+                (Story::Missed, Cause::Missed),
             ] {
                 let mut seconds = vec![Story::Good; 12];
                 seconds[6] = second;
@@ -911,6 +946,15 @@ mod tests {
                 assert!(session.full());
             }
         }
+    }
+
+    #[test]
+    fn unshown_backup_frames_are_no_misses() {
+        let mut seconds = vec![Story::Good; 12];
+        seconds[6] = Story::Missed;
+        let recording = Simulation::default().run(&seconds);
+        let session = play(&recording.replace("\"made\":1", "\"made\":2"));
+        assert_eq!(causes(&session), [(Cause::Unknown, 1, 1)]);
     }
 
     #[test]

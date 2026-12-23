@@ -14,6 +14,8 @@ pub enum Second {
     Freeze,
     /// The display shows one frame a refresh late.
     Display,
+    /// One frame misses its refresh by a bit, so a newer one replaces it.
+    Missed,
     /// niri renders too long once.
     Niri,
     /// The GPU takes longer than a refresh for each frame.
@@ -98,6 +100,9 @@ impl Simulation {
                     continue;
                 }
                 if *second == Second::Freeze && (60..83).contains(&in_second) {
+                    continue;
+                }
+                if *second == Second::Missed && in_second == 90 {
                     continue;
                 }
 
@@ -187,10 +192,12 @@ impl Simulation {
                 );
             }
             if self.log && !away {
-                let made = in_second * 2;
+                let missed = *second == Second::Missed;
+                let made = in_second * if missed { 1 } else { 2 };
+                let discarded = u32::from(missed);
                 let _ = writeln!(
                     out,
-                    "{{\"time\":{},\"made\":{made},\"discarded\":0,\"dropped\":0,\"frames\":[{}],\"presses\":[{}]}}",
+                    "{{\"time\":{},\"made\":{made},\"discarded\":{discarded},\"dropped\":0,\"frames\":[{}],\"presses\":[{}]}}",
                     (end + 300_000) * 1000,
                     osu.trim_end_matches(','),
                     presses.trim_end_matches(','),

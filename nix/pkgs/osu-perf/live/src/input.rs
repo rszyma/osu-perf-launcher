@@ -57,6 +57,9 @@ pub struct OsuLine {
     pub time: u64,
     #[serde(default)]
     pub made: u32,
+    /// Frames which were never shown, as a newer one replaced them.
+    #[serde(default)]
+    pub discarded: u32,
     #[serde(default)]
     pub dropped: u32,
     pub frames: Vec<OsuFrame>,
