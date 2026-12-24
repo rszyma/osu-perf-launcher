@@ -145,7 +145,7 @@ Both run NixOS with its stock Linux 7.3 kernel, so no patched or real-time kerne
 Intel GPUs, and displays connected to an NVIDIA card, are not tested yet.
 Results from other hardware are welcome.
 
-## Why this is not in osu!
+## Will the official osu! get frame pacing?
 
 Small fixes from the patches can go upstream on their own.
 We do not expect that osu! accepts the frame pacer from this project: it works only on Linux with Wayland.
