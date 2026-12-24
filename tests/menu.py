@@ -269,6 +269,20 @@ def blue_differs_from_a_new_profile():
     assert "no frame pacing" in m.line() and color() == BLUE, m.line()
 
 
+def summary_names_the_mesa_fixes_which_are_off():
+    for picks, text in (
+        ({}, ""),
+        ({"mesa-stutter-fix": "0"}, " · no stutter fix"),
+        ({"mesa-stutter-fix": "0", "mesa-scanout-fix": "0"}, " · no stutter fix · no direct scanout fix"),
+    ):
+        m = Launcher(picks={"mesa-fix": "on", **picks})
+        m.go("Graphics")
+        line = m.line()
+        assert re.search(rf"Wayland · patched Mesa{text}( +⚠.*)?$", line), line
+        blue = [m.screen.buffer[m.row()][line.index(x)].fg for x in ("Wayland", "patched", *(["no "] if text else []))]
+        assert blue == ["default", BLUE, BLUE][: len(blue)], blue
+
+
 def choices_which_ask_have_a_dot():
     m = Launcher()
     for group, name, asks in (
@@ -590,7 +604,8 @@ TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
     no_gray_values_extras, no_gray_summaries,
-    blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices, sources, undo,
+    blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,
+    summary_names_the_mesa_fixes_which_are_off, sources, undo,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,

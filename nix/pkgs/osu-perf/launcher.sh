@@ -1602,8 +1602,8 @@ summary() {
         item $'\e[0m' "system Mesa"
       elif visible mesa; then
         picked mesa "patched Mesa"
-        [ "${VAL[mesa_trim]}" = 0 ] || picked mesa_trim "stutter fix"
-        [ "${VAL[mesa_scanout]}" = 0 ] || picked mesa_scanout "direct scanout fix"
+        [ "${VAL[mesa_trim]}" = 1 ] || picked mesa_trim "no stutter fix"
+        [ "${VAL[mesa_scanout]}" = 1 ] || picked mesa_scanout "no direct scanout fix"
       fi
       ;;
     sound)
