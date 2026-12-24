@@ -1072,10 +1072,11 @@ gum() {
 MENU_POLL=""
 # wrap TEXT WIDTH -> WRAPPED: the lines of TEXT, wrapped at words. The lines of a paragraph are
 # joined first. Warnings and list items ("- ") start a new line.
-shopt -s extglob # for the color codes, which have no width
 wrap() {
   local line word out="" indent="" plain width="$2" words
   WRAPPED=()
+  # For the color codes, which have no width. Only here: it changes what "*(" means in other patterns.
+  shopt -s extglob
   while IFS= read -r line; do
     plain="${line//$'\e['*([0-9;])m/}"
     if [ -z "$plain" ] || [[ $plain == "- "* || $plain == "⚠"* || $out == *$'\e[0m' ]]; then
@@ -1099,6 +1100,7 @@ wrap() {
     done
   done <<<"$1"
   [ -z "$out" ] || WRAPPED+=("$out")
+  shopt -u extglob
 }
 
 # What to know about a row, by its key: shows below the list while the cursor is on it.
