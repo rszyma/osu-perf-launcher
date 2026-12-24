@@ -504,8 +504,8 @@ impl App {
             KeyCode::Char('?') => self.help = true,
             KeyCode::Left | KeyCode::Char('h') => self.step(-1),
             KeyCode::Right | KeyCode::Char('l') => self.step(1),
-            KeyCode::Up | KeyCode::Char('k') if !self.zoomed => self.rank(-1),
-            KeyCode::Down | KeyCode::Char('j') if !self.zoomed => self.rank(1),
+            KeyCode::Up | KeyCode::Char('k') if !self.zoomed => self.rank(1),
+            KeyCode::Down | KeyCode::Char('j') if !self.zoomed => self.rank(-1),
             KeyCode::Char('n') => self.next_stutter(true),
             KeyCode::Char('N') => self.next_stutter(false),
             KeyCode::Enter => {

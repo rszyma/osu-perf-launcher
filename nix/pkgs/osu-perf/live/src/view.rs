@@ -1907,7 +1907,7 @@ fn help() -> Vec<Line> {
         ),
         (
             "↑ ↓",
-            "a slower or faster frame, then on to the next or previous column",
+            "a faster or slower frame, then on to the previous or next column",
         ),
         ("n N", "the next or previous stutter"),
         ("Enter", "single frames: one column is one refresh"),
