@@ -487,7 +487,10 @@ report info "Priority limits" "osu's own threads may use $rtprio and $nicelimit;
 osu-framework asks for neither, so these matter only to tools which do it for osu"
 
 # The scheduling policy of niri's main thread, which starts each frame and handles the input.
-for comm in /proc/[0-9]*/comm; do
+# With more than one niri, the one of this terminal: its socket is niri.DISPLAY.PID.sock.
+own="${NIRI_SOCKET:-}"
+own="${own%.sock}"
+for comm in "/proc/${own##*.}/comm" /proc/[0-9]*/comm; do
   case "$(read_file "$comm")" in
     niri | .niri-wrapped) ;;
     *) continue ;;
