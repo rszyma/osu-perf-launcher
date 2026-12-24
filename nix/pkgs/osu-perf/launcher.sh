@@ -1433,8 +1433,8 @@ main_menu() {
     for id in "${IDS[@]}"; do
       # Each section gets its own width, so long clone paths do not push the runtime values aside.
       case "$id" in
-        "${BUILD_IDS[0]}") args+=("── Build ──" section) section=("${BUILD_IDS[@]}") ;;
-        "${RUNTIME_IDS[0]}") args+=("── Runtime ──" section) section=("${RUNTIME_IDS[@]}") ;;
+        "${BUILD_IDS[0]}") args+=("" section "── Build ──" section) section=("${BUILD_IDS[@]}") ;;
+        "${RUNTIME_IDS[0]}") args+=("" section "── Runtime ──" section) section=("${RUNTIME_IDS[@]}") ;;
       esac
       # The values column fits every choice of its section, so it does not move when a value
       # changes; it only grows for a longer value typed or picked.
