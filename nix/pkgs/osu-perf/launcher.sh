@@ -1699,6 +1699,8 @@ main_menu() {
   check_compositor_deadline
   while :; do
     check_build
+    # Another setting can make the one with the open list unused.
+    [ -z "$OPEN" ] || [ "$OPEN" = profile ] || visible "$OPEN" || OPEN=""
     update_card_rates
     update_card_profiles
     changed=0

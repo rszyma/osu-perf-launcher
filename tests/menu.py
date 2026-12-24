@@ -283,6 +283,16 @@ def only_the_picked_osu_is_explained():
         assert [n for n, t in names.items() if t in m.text()] == [name], name
 
 
+def list_of_an_unused_setting_closes():
+    m = Launcher()
+    m.open("osu! ", "osu source")
+    m.press("enter")
+    m.go("│ osu  ", "up")
+    m.press("right")
+    assert "—" in m.text() and "○" not in m.text()
+    assert "enter open" in m.text() and "enter pick" not in m.text()
+
+
 def sources():
     m = Launcher()
     clone = m.home + "/osu"
@@ -448,6 +458,7 @@ TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
     no_gray_values_extras, no_gray_summaries, list_of_choices, sources,
+    list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
     profiles, what_is_left_to_build,
