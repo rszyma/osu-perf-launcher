@@ -1036,7 +1036,7 @@ read_key() {
   esac
 }
 
-# For explanations in the rows of a menu. The row with the cursor shows them in its own color.
+# For explanations in the rows of a menu.
 GRAY=$'\e[38;5;247m'
 
 # value_color ID V: green for what is on, blue for other picks, and gray for what is off. The usual
@@ -1114,6 +1114,7 @@ declare -A MENU_ABOUT=()
 menu() {
   local hint="$1" header="$2" at="$3" labels=() keys=() hl=() i n cur=0 low top=0 rows height
   local cols out lines step label about=() space
+  local first_column=$'^((\e\\[[0-9;]*m|│| )*)([^ ]*( [^ ]+)*)(.*)$'
   shift 3
   while [ "$#" -ge 2 ]; do
     labels+=("$1") keys+=("$2")
@@ -1151,9 +1152,14 @@ menu() {
     done
     for ((i = top; i < n && i < top + height; i++)); do
       if [ "$i" = "$cur" ]; then
-        label="${labels[i]//"$GRAY"/}"
-        # Colors in the row end with a reset: the highlight goes on after each.
-        out+=$'\e[2K\e[38;5;212m› '"${label//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m\n'
+        label="${labels[i]}"
+        # Only the first column gets the highlight. Two spaces end it.
+        [[ $label =~ $first_column ]]
+        step="${BASH_REMATCH[3]}"
+        out+=$'\e[2K\e[38;5;212m›\e[0m '"${BASH_REMATCH[1]}"$'\e[38;5;212m'"${step//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
+        # A row which is not used stays dim.
+        [[ $label != $'\e[2m'* ]] || out+=$'\e[2m'
+        out+="${BASH_REMATCH[5]}"$'\e[0m\n'
       else
         out+=$'\e[2K  '"${labels[i]}"$'\n'
       fi
