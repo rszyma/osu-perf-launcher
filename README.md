@@ -7,6 +7,12 @@ It can also build osu! with experimental latency patches.
 nix run github:rszyma/osu-perf-launcher
 ```
 
+For the lowest latency, run it from a text console, [with its own compositor](#run-it-with-its-own-compositor):
+
+```console
+nix run github:rszyma/osu-perf-launcher#tty
+```
+
 ![The menu of the launcher, with the settings and Launch](images/launcher.png)
 
 ![The settings for frames and input, each with a short explanation](images/settings.png)
@@ -177,6 +183,7 @@ The code of the experiment:
 Frame pacing needs Wayland.
 It works best with a compositor that reports its deadline, which so far is only a patched niri.
 With other compositors, osu! finds the deadline from late frames.
+To try the patched niri without a change to your desktop, use the command in the next section.
 
 ## Run it with its own compositor
 
