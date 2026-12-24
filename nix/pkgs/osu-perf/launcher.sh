@@ -1035,15 +1035,14 @@ read_key() {
 # For explanations in the rows of a menu.
 GRAY=$'\e[38;5;247m'
 
-# value_color ID V: green for what is on, blue for other picks, and gray for what is off. The usual
-# value has the color of the text: in gray it looked unused.
+# value_color ID V: green for what is on, blue for other picks. What is off or has its usual value
+# has the color of the text. Not gray: that is for what is not used.
 value_color() {
   case "$1:$2" in
-    *:none | *:off | keydelay:0) printf '\e[38;5;246m' ;;
-    *:unset | device:skip | cardprofile:current | volume:desktop | *_src:github | *_src:locked | \
-      video:wayland | slots:1 | periods:2) printf '\e[0m' ;;
     mesa:on | pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) printf '\e[38;5;114m' ;;
-    pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) printf '\e[38;5;246m' ;;
+    *:none | *:off | keydelay:0 | pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0 | \
+      *:unset | device:skip | cardprofile:current | volume:desktop | *_src:github | *_src:locked | \
+      video:wayland | slots:1 | periods:2) printf '\e[0m' ;;
     *) printf '\e[38;5;117m' ;;
   esac
 }
@@ -1569,7 +1568,7 @@ summary() {
         item "$GRAY" "${ unused_because update; }"
       else
         if ! visible pacing || [ "${VAL[pacing]}" = 0 ]; then
-          item "$GRAY" "no frame pacing"
+          item $'\e[0m' "no frame pacing"
         else
           picked pacing "frame pacing"
           [ "${VAL[slots]}" = 1 ] || picked slots "${VAL[slots]} frames per refresh"
@@ -1584,7 +1583,7 @@ summary() {
       ! visible gamemode || [ "${VAL[gamemode]}" = 0 ] || picked gamemode gamemode
       ! visible framelog || [ "${VAL[framelog]}" = 0 ] || picked framelog "frame log"
       [ "${VAL[prefix]}" = none ] || picked prefix
-      [ -n "$out" ] || item "$GRAY" "none on"
+      [ -n "$out" ] || item $'\e[0m' "none on"
       ;;
   esac
   printf '%s' "$out"

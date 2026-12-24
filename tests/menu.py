@@ -197,6 +197,21 @@ def only_the_name_is_highlighted():
         assert pink and name[0] == pink[0] and pink[-1] < name[1], line
 
 
+def gray_is_only_for_what_is_not_used():
+    m = Launcher()
+    for group, setting in (("Graphics", "Patched Mesa"), ("Frames and input", "Click delay"), ("Extras", "Gamemode")):
+        m.open(group, setting)
+        # Click delay is on at first, the others are off.
+        if setting == "Click delay":
+            m.press("left")
+        for y, line in enumerate(m.screen.display):
+            if re.match(r"[› ] │", line) and line[28] != "—":
+                assert m.screen.buffer[y][28].fg in ("default", "87d787", "87d7ff"), line
+        m.press("esc")
+    m.go("Extras")
+    assert m.screen.buffer[m.row()][28].fg == "default", m.line()
+
+
 def list_of_choices():
     m = Launcher()
     m.open("Frames and input", "Click delay")
@@ -301,8 +316,8 @@ def what_is_left_to_build():
 
 
 TESTS = [
-    launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted, list_of_choices,
-    left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
+    launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
+    gray_is_only_for_what_is_not_used, list_of_choices, left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
     what_is_left_to_build,
 ]  # fmt: skip
 
