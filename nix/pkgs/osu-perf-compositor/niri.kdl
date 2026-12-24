@@ -1,0 +1,58 @@
+// The niri config of `with-compositor`. ~/.config/osu-perf/niri.kdl is read last and can change
+// everything here.
+
+input {
+    // The keyboard layout is the one of the system (localectl).
+    mouse {
+        accel-profile "flat"
+    }
+    touchpad {
+        tap
+    }
+}
+
+prefer-no-csd
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+animations {
+    off
+}
+
+layout {
+    gaps 0
+    background-color "#000000"
+    default-column-width { proportion 1.0; }
+    focus-ring {
+        off
+    }
+    border {
+        off
+    }
+}
+
+debug {
+    // Composite as late as the measured render times allow.
+    max-render-time "adaptive"
+}
+
+binds {
+    Mod+Shift+Slash { show-hotkey-overlay; }
+    Mod+Return hotkey-overlay-title="Open a Terminal" { spawn "foot"; }
+    Mod+Q repeat=false { close-window; }
+    Mod+F { fullscreen-window; }
+    Mod+Left { focus-column-left; }
+    Mod+Right { focus-column-right; }
+    Mod+Shift+E { quit; }
+    Ctrl+Alt+Delete { quit; }
+
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "-l" "1.0" "@DEFAULT_AUDIO_SINK@" "5%+"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-"; }
+    XF86AudioMute allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "--class=backlight" "set" "5%+"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "--class=backlight" "set" "5%-"; }
+}
+
+include optional=true "~/.config/osu-perf/niri.kdl"

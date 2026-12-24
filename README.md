@@ -172,6 +172,42 @@ Frame pacing needs Wayland.
 It works best with a compositor that reports its deadline, which so far is only a patched niri.
 With other compositors, osu! finds the deadline from late frames.
 
+## Run it with its own compositor
+
+This starts the patched niri with the launcher in it, so you can try the frame pacing without a change to your desktop:
+
+1. Press Ctrl+Alt+F2 and log in.
+2. Run the command:
+
+   ```console
+   nix run github:rszyma/osu-perf-launcher#with-compositor
+   ```
+
+niri stops when you close the launcher.
+Ctrl+Alt+F1 usually goes back to your desktop, on some systems another F key.
+The first start takes some minutes, because it compiles niri.
+
+It needs the graphics driver in `/run/opengl-driver`.
+NixOS has it there.
+On other distributions, [Home Manager](https://github.com/nix-community/home-manager/blob/master/docs/manual/usage/gpu-non-nixos.md) sets it up with `targets.genericLinux.gpu.enable = true`, but we did not test that yet.
+
+The built-in config turns mouse acceleration, animations and gaps off, and uses the highest refresh rate of each monitor.
+To change something, write [niri settings](https://github.com/niri-wm/niri/wiki/Configuration:-Introduction) into `~/.config/osu-perf/niri.kdl`:
+
+```kdl
+output "DP-1" {
+    mode "1920x1080@144"
+}
+```
+
+If that file has an `output`, the launcher does not change the refresh rate of any monitor.
+
+| Keys | Do |
+|---|---|
+| Super+Enter | open a terminal, for example for `doctor --live` |
+| Super+Left, Super+Right | go to another window |
+| Super+Shift+E | quit niri |
+
 ## Find a problem
 
 | Command | Does |

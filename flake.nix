@@ -14,6 +14,10 @@
 
     lazer-tracking.url = "github:rszyma/lazer-tracking";
     lazer-tracking.inputs.nixpkgs.follows = "nixpkgs";
+
+    # Composites late, and reports its deadline and the times of its frames.
+    niri.url = "github:rszyma/niri?ref=max-render-time+adaptive";
+    niri.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -74,6 +78,12 @@
           inherit lockedVersions;
         };
         doctor = self.packages.${system}.osu-perf.doctor;
+
+        # The launcher in the patched niri, to run from a text console. niri compiles in some minutes.
+        with-compositor = pkgs.callPackage ./nix/pkgs/osu-perf-compositor/package.nix {
+          inherit (inputs.niri.packages.${system}) niri;
+          inherit (self.packages.${system}) osu-perf;
+        };
 
         # osu!lazer built from the osu and osu-framework branches with the latency patches.
         # No online functionality due to build from source. Compiles in 1-2 minutes.
