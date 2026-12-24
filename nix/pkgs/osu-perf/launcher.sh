@@ -1509,11 +1509,69 @@ summary() {
   printf '%s' "$out"
 }
 
-# Shows the main screen, with a page for each group of settings, until the user picks Launch;
-# fails on Ctrl+Q.
+# Adds the rows for the settings of PAGE to the args of main_menu, and keeps their width in its COLUMN.
+page_rows() {
+  local page="$1" section id other line value padded pad problem title width=0 cols
+  read -r -a section <<<"${PAGE_IDS[$page]}"
+  # The values column fits every choice of its page, so it does not move when a value
+  # changes; it only grows for a longer value typed or picked.
+  if [ -z "${COLUMN[$page]:-}" ]; then
+    width=0
+    for other in "${section[@]}"; do
+      while IFS= read -r line; do
+        [[ $line != "<"* ]] || continue
+        line="$(label "$other" "$line")"
+        [ "${#line}" -le "$width" ] || width="${#line}"
+      done < <(choices "$other")
+    done
+    COLUMN[$page]="$width"
+  fi
+  width="${COLUMN[$page]}"
+  for other in "${section[@]}"; do
+    line="$(label "$other" "${VAL[$other]}")"
+    [ "${#line}" -le "$width" ] || width="${#line}"
+  done
+  # Flake refs and clone paths are long: past this, a value pushes only its own row.
+  read -r _ cols < <(stty size 2>/dev/null || echo "24 80")
+  if [ "$cols" -ge 120 ]; then cols=36; else cols=22; fi
+  [ "$width" -le "$cols" ] || width="$cols"
+  COLUMN[$page]="$width"
+  for id in "${section[@]}"; do
+    # A greyed-out row has no value to show: its setting is not used.
+    if visible "$id"; then value="$(label "$id" "${VAL[$id]}")"; else value="—"; fi
+    # Pads by characters: printf pads by bytes, and "—" is three.
+    pad=$((width - ${#value}))
+    [ "$pad" -ge 0 ] || pad=0
+    padded="$value$(printf "%*s" "$pad" "")"
+    ! visible "$id" || padded="$(value_color "$id" "${VAL[$id]}")$padded"$'\e[0m'
+    # A value changed since the last save gets a yellow dot after it.
+    if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
+      padded+=" "$'\e[33m●\e[0m'
+    else
+      padded+="  "
+    fi
+    # Padded by characters too, for the tree lines of ROW_TITLE.
+    title="  ${ROW_TITLE[$id]:-${TITLE[$id]}}"
+    title+="$(printf "%*s" "$((25 - ${#title}))" "")"
+    # Rows which the other picks make unused stay, greyed out, so rows do not come and go.
+    if ! visible "$id"; then
+      line="$title $padded  $(unused_because "$id")"
+      args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
+      continue
+    fi
+    line="$title $padded  $GRAY$(about "$id")"$'\e[0m'
+    problem="$(row_warning "$id")"
+    [ -z "$problem" ] || line+="  $problem"
+    if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
+    args+=("$line" "$id")
+  done
+}
+
+# Shows the menu until the user picks Launch; fails on Ctrl+Q. Each group of settings opens below
+# its row, one at a time.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local quitting=0 shown=0 page="" id other section=() args=() width=0 cols line header problem at=launch value padded pad changed hint title
+  local quitting=0 shown=0 page="" id other section=() args=() line header problem at=launch pad changed hint title arrow
   local -A COLUMN=()
   local errors
   # Output between two frames would move the screen down: errors of building
@@ -1530,93 +1588,39 @@ main_menu() {
     changed=0
     args=()
     for id in "${IDS[@]}"; do [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || changed=1; done
-    if [ -z "$page" ]; then
-      line="$(printf "%-21s %s  %s" Profile $'\e[38;5;117m'"$PROFILE"$'\e[0m' "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
-      args+=("$line" profile "" section)
-      for other in "${PAGES[@]}"; do
-        title="${PAGE_TITLE[$other]}" pad=$((22 - ${#title}))
-        problem=""
-        read -r -a section <<<"${PAGE_IDS[$other]}"
-        for id in "${section[@]}"; do
-          if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
-            title+=" "$'\e[33m●\e[0m' pad=$((pad - 2))
-            break
-          fi
-        done
-        line="$title$(printf "%*s" "$pad" "")$(summary "$other")"
-        for id in "${section[@]}"; do
-          visible "$id" || continue
-          problem="$(row_warning "$id")"
-          # Only what is wrong: the page also tells what works.
-          [[ $problem != *⚠* ]] || break
-          problem=""
-        done
-        args+=("$line${problem:+  $problem}" "page:$other")
-      done 2>>"$errors"
-      section=()
-    else
-      read -r -a section <<<"${PAGE_IDS[$page]}"
-      # The values column fits every choice of its page, so it does not move when a value
-      # changes; it only grows for a longer value typed or picked.
-      if [ -z "${COLUMN[$page]:-}" ]; then
-        width=0
-        for other in "${section[@]}"; do
-          while IFS= read -r line; do
-            [[ $line != "<"* ]] || continue
-            line="$(label "$other" "$line")"
-            [ "${#line}" -le "$width" ] || width="${#line}"
-          done < <(choices "$other")
-        done
-        COLUMN[$page]="$width"
-      fi
-      width="${COLUMN[$page]}"
-      for other in "${section[@]}"; do
-        line="$(label "$other" "${VAL[$other]}")"
-        [ "${#line}" -le "$width" ] || width="${#line}"
+    line="$(printf "%-25s %s  %s" "  Profile" $'\e[38;5;117m'"$PROFILE"$'\e[0m' "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
+    args+=("$line" profile "" section)
+    for other in "${PAGES[@]}"; do
+      arrow="▸"
+      [ "$other" != "$page" ] || arrow="▾"
+      title="$arrow ${PAGE_TITLE[$other]}" pad=$((26 - ${#title}))
+      problem=""
+      read -r -a section <<<"${PAGE_IDS[$other]}"
+      for id in "${section[@]}"; do
+        if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
+          title+=" "$'\e[33m●\e[0m' pad=$((pad - 2))
+          break
+        fi
       done
-      # Flake refs and clone paths are long: past this, a value pushes only its own row.
-      read -r _ cols < <(stty size 2>/dev/null || echo "24 80")
-      if [ "$cols" -ge 120 ]; then cols=36; else cols=22; fi
-      [ "$width" -le "$cols" ] || width="$cols"
-      COLUMN[$page]="$width"
-    fi
-    for id in "${section[@]}"; do
-      # A greyed-out row has no value to show: its setting is not used.
-      if visible "$id"; then value="$(label "$id" "${VAL[$id]}")"; else value="—"; fi
-      # Pads by characters: printf pads by bytes, and "—" is three.
-      pad=$((width - ${#value}))
-      [ "$pad" -ge 0 ] || pad=0
-      padded="$value$(printf "%*s" "$pad" "")"
-      ! visible "$id" || padded="$(value_color "$id" "${VAL[$id]}")$padded"$'\e[0m'
-      # A value changed since the last save gets a yellow dot after it.
-      if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
-        padded+=" "$'\e[33m●\e[0m'
-      else
-        padded+="  "
-      fi
-      # Padded by characters too, for the tree lines of ROW_TITLE.
-      title="${ROW_TITLE[$id]:-${TITLE[$id]}}"
-      title+="$(printf "%*s" "$((21 - ${#title}))" "")"
-      # Rows which the other picks make unused stay, greyed out, so rows do not come and go.
-      if ! visible "$id"; then
-        line="$title $padded  $(unused_because "$id")"
-        args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
+      if [ "$other" = "$page" ]; then
+        args+=("$title" "page:$other")
+        page_rows "$other"
         continue
       fi
-      line="$title $padded  $GRAY$(about "$id")"$'\e[0m'
-      problem="$(row_warning "$id")"
-      [ -z "$problem" ] || line+="  $problem"
-      if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
-      args+=("$line" "$id")
+      line="$title$(printf "%*s" "$pad" "")$(summary "$other")"
+      for id in "${section[@]}"; do
+        visible "$id" || continue
+        problem="$(row_warning "$id")"
+        # Only what is wrong: the open group also tells what works.
+        [[ $problem != *⚠* ]] || break
+        problem=""
+      done
+      args+=("$line${problem:+  $problem}" "page:$other")
     done 2>>"$errors"
     # Only names here: the heading tells what has to be built for each way to launch, and only the
     # row with the cursor says what it does.
-    if [ -z "$page" ]; then
-      args+=("" section $'\e[1m── Play ──\e[0m  '"$LAUNCH_TEXT" section)
-      args+=($'\e[38;5;114m▶\e[0m Launch' launch $'\e[38;5;114m▶\e[0m Launch with live view' launch_live "" section)
-    else
-      args+=("" section "← Back" back)
-    fi
+    args+=("" section $'\e[1m── Play ──\e[0m  '"$LAUNCH_TEXT" section)
+    args+=($'\e[38;5;114m▶\e[0m Launch' launch $'\e[38;5;114m▶\e[0m Launch with live view' launch_live "" section)
     MENU_HELP=(
       [launch]="starts osu"
       [launch_live]="starts osu and shows here what makes it stutter"
@@ -1626,13 +1630,13 @@ main_menu() {
     if [ "$changed" = 1 ]; then
       MENU_HELP[launch]+=", without saving the changes"
       MENU_HELP[launch_live]+=", without saving the changes"
-      [ -n "$page" ] || args+=($'\e[33m  Save changes\e[0m' save)
+      args+=($'\e[33m  Save changes\e[0m' save)
     else
       MENU_HELP[save]="nothing changed"
-      [ -n "$page" ] || args+=($'\e[2m  Save changes\e[0m' save)
+      args+=($'\e[2m  Save changes\e[0m' save)
     fi
-    [ -n "$page" ] || args+=("  Doctor" doctor)
-    [ -n "$page" ] || [ -z "${OSU_PERF_LAUNCHER_KEYS:-}" ] ||
+    args+=("  Doctor" doctor)
+    [ -z "${OSU_PERF_LAUNCHER_KEYS:-}" ] ||
       args+=("" section "$GRAY$OSU_PERF_LAUNCHER_KEYS"$'\e[0m' section)
     if [ -s "$errors" ]; then
       STATUS="$(warn "$(head -n 1 "$errors")")"
@@ -1640,11 +1644,7 @@ main_menu() {
     fi
     # The header keeps its height, so the rows do not move: the legend and the
     # status line are blank when there is nothing to show.
-    if [ -n "$page" ]; then
-      header="osu-perf › ${PAGE_TITLE[$page]}: Enter lists the choices, Esc goes back."
-    else
-      header="osu-perf: Enter opens a group of settings or launches osu. Ctrl+Q quits."
-    fi
+    header="osu-perf: Enter opens a group of settings or launches osu. Ctrl+Q quits."
     if [ "$changed" = 1 ]; then
       header+=$'\n\e[33m●\e[0m\e[38;5;99m changed and not saved yet: s saves, u undoes.'
     else
@@ -1654,7 +1654,7 @@ main_menu() {
     STATUS=""
     MENU_POLL=estimate_poll
     hint="↑↓ move • enter open"
-    [ -z "$page" ] || hint="↑↓ move • ←→ change • enter pick • esc back"
+    [ -z "$page" ] || hint="↑↓ move • ←→ change • enter pick • esc close"
     [ "$changed" = 0 ] || hint+=" • s save • u undo"
     hint+=" • ctrl+q quit"
     # Keys pressed before the first frame, such as Enter while nix still downloads the launcher,
@@ -1704,14 +1704,14 @@ main_menu() {
         read -r _ || true
         ;;
       enter:profile) profile_menu ;;
-      enter:page:* | right:page:*) page="${PICKED#page:}" at="" ;;
-      enter:back) at="page:$page" page="" ;;
+      "enter:page:$page" | "left:page:$page") page="" ;;
+      enter:page:* | right:page:*) page="${PICKED#page:}" ;;
       save:* | enter:save) save_picks ;;
       undo:*)
         for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
         [ "$changed" = 0 ] || STATUS="undid the changes"
         ;;
-      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:save | right:save | left:page:* | left:back | right:back | del:*) ;;
+      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:save | right:save | left:page:* | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.
         if ! visible "$PICKED"; then
