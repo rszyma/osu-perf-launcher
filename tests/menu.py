@@ -376,13 +376,13 @@ def list_of_choices():
     m.open("Frames and input", "Key delay")
     before = m.line()
     m.press("enter")
-    assert "◉ off" in m.line() and re.search("◉ off.*○ 0.5 ms.*○ 1 ms.*○ 2 ms", m.text(), re.S)
+    assert "◉ off" in m.line() and re.search("◉ off.*○ 0.25 ms.*○ 0.5 ms", m.text(), re.S)
     m.press("esc")
     assert m.line() == before and "○" not in m.text() and "│" in m.text()
     m.press("enter", "down")
-    assert "› ○ 0.5 ms" in m.line(), "the cursor is next to the choice"
+    assert "› ○ 0.25 ms" in m.line(), "the cursor is next to the choice"
     m.press("enter")
-    assert " 0.5 ms ●" in m.line() and "○" not in m.text()
+    assert " 0.25 ms ●" in m.line() and "○" not in m.text()
     m.press("u")
     assert m.line() == before
     m.press("enter", "1", "5", "backspace", "7", "enter")
@@ -466,8 +466,9 @@ def key_delay_warns():
     assert "⚠" not in m.line()
     m.press("enter")
     assert re.search("◉ off +lowest latency$", m.line())
+    assert re.search("○ 0.25 ms +mimics stable at about 2000 fps$", m.text(), re.M)
     assert re.search("○ 0.5 ms +mimics stable at about 1000 fps$", m.text(), re.M)
-    m.press("down", "enter")
+    m.press("down", "down", "enter")
     assert re.search("0.5 ms ● +⚠ adds latency on purpose, to mimic stable$", m.line()), m.line()
     assert "some players may prefer it" in " ".join(m.text().split())
     m.press("esc")
@@ -513,9 +514,9 @@ def left_and_right():
         m.press("left")
     assert re.search(r"Key delay +off$", m.line()), "stops at the smallest"
     # Presses which arrive together all count, also another key after them.
-    os.write(m.fd, (KEYS["right"] * 3 + KEYS["up"]).encode())
+    os.write(m.fd, (KEYS["right"] * 2 + KEYS["up"]).encode())
     m.wait(lambda: "Update rate" in m.line())
-    assert re.search(r"Key delay +2 ms", m.text())
+    assert re.search(r"Key delay +0.5 ms", m.text())
 
 
 def sound_needs_a_device():
@@ -659,7 +660,7 @@ def notes_of_the_profiles():
 
 
 def notes_leave_out_what_all_profiles_have():
-    m = Launcher(picks={"mesa-fix": "on", "gamemode": "1", "click-delay": "3"})
+    m = Launcher(picks={"mesa-fix": "on", "gamemode": "1", "click-delay": "0.25"})
     m.go("Profile")
     m.press("enter")
     assert re.search("◉ default$", m.line()), "nothing to tell it apart from"
@@ -669,10 +670,10 @@ def notes_leave_out_what_all_profiles_have():
     m.press("right", "esc")
     m.go("Profile", "up")
     m.press("enter")
-    assert re.search("◉ two +4 ms key delay$", m.line()), m.line()
-    assert re.search("○ default +3 ms key delay$", m.text(), re.M)
+    assert re.search("◉ two +0.5 ms key delay$", m.line()), m.line()
+    assert re.search("○ default +0.25 ms key delay$", m.text(), re.M)
     m.press("r", "x", "enter")
-    assert re.search("◉ twox +4 ms key delay$", m.line()), m.line()
+    assert re.search("◉ twox +0.5 ms key delay$", m.line()), m.line()
 
 
 def rename_a_profile():

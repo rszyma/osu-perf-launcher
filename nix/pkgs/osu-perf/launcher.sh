@@ -233,7 +233,7 @@ Only the patched build reads it."
 and a click slightly too early, while the cursor still moves to the circle, can hit. Lazer judges it where the cursor was at the press.
 
 In stable, the delay is half a frame on average, so it depends on your fps there:
-- Unlimited, often 1000 to 2000 fps or more: 0.5 to 0.25 ms or less. Both 0.5 ms and off are close to it.
+- Unlimited, often 1000 to 2000 fps or more: 0.5 to 0.25 ms or less.
 - The default limiter: 0.5 ms on a display with 120 Hz or more (960 fps), 1 ms at 60 Hz (480 fps).
 
 Caveats:
@@ -329,7 +329,7 @@ check() {
     volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
     pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
-    keydelay) [[ $v =~ ^(0|0\.[1-9]|(1?[1-9]|10)(\.[1-9])?|20)$ ]] ;;
+    keydelay) [[ $v =~ ^(0|0\.[0-9]?[1-9]|(1?[1-9]|10)(\.[0-9]?[1-9])?|20)$ ]] ;;
     prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
     *)
       [ "$v" = unset ] && return 0
@@ -777,10 +777,8 @@ fact() {
     slots:1) echo "recommended" ;;
     slots:*) echo "up to $v× the monitor's Hz" ;;
     keydelay:0) echo "lowest latency" ;;
+    keydelay:0.25) echo "mimics stable at about 2000 fps" ;;
     keydelay:0.5) echo "mimics stable at about 1000 fps" ;;
-    keydelay:1) echo "mimics stable at about 500 fps" ;;
-    keydelay:4) echo "mimics stable at 120 fps" ;;
-    keydelay:8) echo "mimics stable at 60 fps" ;;
   esac
 }
 
@@ -890,7 +888,7 @@ choices() {
       return
       ;;
     keydelay)
-      printf '%s\n' 0 0.5 1 2 4 8 "${VAL[keydelay]}" | LC_ALL=C sort -n -u
+      printf '%s\n' 0 0.25 0.5 "${VAL[keydelay]}" | LC_ALL=C sort -n -u
       return
       ;;
     *) return 0 ;;
