@@ -1536,7 +1536,7 @@ impl View<'_> {
         let delay = clocks.and_then(|clocks| clocks.click_delay_ms);
         // Mouse buttons have no delay, so presses can also be faster than it.
         if let Some(delay) = delay.filter(|delay| *delay > 0. && *delay <= typical) {
-            lines.push(self.step_line("├─ ", "Click delay", delay, Some(delay)));
+            lines.push(self.step_line("├─ ", "Key delay", delay, Some(delay)));
             let rest = self.step_line(
                 "└─ ",
                 "waits for update",
@@ -1559,7 +1559,7 @@ impl View<'_> {
             }
             let clocks = session.latest_clocks();
             if let Some(delay) = clocks.and_then(|clocks| clocks.click_delay_ms) {
-                parts.push(format!("Click delay {delay:.2} ms"));
+                parts.push(format!("Key delay {delay:.2} ms"));
             }
             if session.full() {
                 if !parts.is_empty() {
