@@ -1,7 +1,7 @@
 """Tests the menu of the launcher with key presses in a virtual terminal.
 
 nix, the sound cards and osu! are stand-ins. Run it with `nix flake check`, or one test with
-`python3 tests/menu.py <osu-perf>/bin/osu-perf NAME`.
+`python3 tests/menu.py <osu-perf>/bin/osu-perf NAME`. -v prints what it saw.
 """
 
 import fcntl
@@ -63,6 +63,7 @@ class Launcher:
     def start(self):
         self.script("nix", f"cat >&2 <<'END'\n{self.nix}\nEND")
         self.script("aplay", CARDS % self.card)
+        self.script("gamemoderun", 'exec "$@"')
         self.script("osu!", "env | grep ^ALSAFORCE_; echo OSU RAN")
         # The launcher puts its own programs first in PATH.
         with open(LAUNCHER) as f:
@@ -197,19 +198,50 @@ def only_the_name_is_highlighted():
         assert pink and name[0] == pink[0] and pink[-1] < name[1], line
 
 
-def gray_is_only_for_what_is_not_used():
-    m = Launcher()
-    for group, setting in (("Graphics", "Patched Mesa"), ("Frames and input", "Click delay"), ("Extras", "Gamemode")):
-        m.open(group, setting)
-        # Click delay is on at first, the others are off.
-        if setting == "Click delay":
-            m.press("left")
-        for y, line in enumerate(m.screen.display):
-            if re.match(r"[› ] │", line) and line[28] != "—":
-                assert m.screen.buffer[y][28].fg in ("default", "87d787", "87d7ff"), line
-        m.press("esc")
-    m.go("Extras")
-    assert m.screen.buffer[m.row()][28].fg == "default", m.line()
+def no_gray_values(group):
+    """Checks all values of the settings of a group which left and right reach: gray is not used."""
+    m = Launcher(picks={"soundcard": "Fake 0", "period": "64", "mesa-fix": "on", "click-delay": "0"})
+    m.go(group)
+    m.press("enter")
+    for name in [line[2:24] for line in m.screen.display if "│" in line]:
+        m.go(name)
+        seen = []
+        while (line := m.line()) not in seen:
+            seen.append(line)
+            color = m.screen.buffer[m.row()][28].fg
+            assert line[28] != "—" and color in ("default", "87d787", "87d7ff"), f"{color}: {line}"
+            m.press("right")
+        m.press("u")
+        m.go(name, "up")
+        if "-v" in sys.argv:
+            print("\n".join(seen))
+
+
+def no_gray_values_osu():
+    no_gray_values("osu! ")
+
+
+def no_gray_values_graphics():
+    no_gray_values("Graphics")
+
+
+def no_gray_values_sound():
+    no_gray_values("Sound")
+
+
+def no_gray_values_input():
+    no_gray_values("Frames and input")
+
+
+def no_gray_values_extras():
+    no_gray_values("Extras")
+
+
+def no_gray_summaries():
+    m = Launcher(picks={"frame-pacing": "0", "click-delay": "0"})
+    for group in ("Graphics", "Sound", "Frames and input", "Extras"):
+        m.go(group)
+        assert m.screen.buffer[m.row()][28].fg == "default", m.line()
 
 
 def list_of_choices():
@@ -317,7 +349,8 @@ def what_is_left_to_build():
 
 TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
-    gray_is_only_for_what_is_not_used, list_of_choices, left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
+    no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
+    no_gray_values_extras, no_gray_summaries, list_of_choices, left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
     what_is_left_to_build,
 ]  # fmt: skip
 
@@ -349,7 +382,7 @@ def run(name):
 
 if __name__ == "__main__":
     LAUNCHER = sys.argv[1]
-    names = sys.argv[2:] or [test.__name__ for test in TESTS]
+    names = [name for name in sys.argv[2:] if name != "-v"] or [test.__name__ for test in TESTS]
     with multiprocessing.get_context("fork").Pool(min(len(names), os.cpu_count() or 1)) as pool:
         errors = pool.map(run, names, chunksize=1)
     for name, error in zip(names, errors):
