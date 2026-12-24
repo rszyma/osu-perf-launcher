@@ -15,10 +15,6 @@ nix run github:rszyma/osu-perf-launcher#tty
 
 ![The menu of the launcher, with the settings and Launch](images/launcher.png)
 
-![The settings for frames and input, each with a short explanation](images/settings.png)
-
-![The settings for sound, with the sound card, the volume and the buffer](images/sound.png)
-
 This project is not affiliated with osu! or ppy.
 
 ## Goals
@@ -227,6 +223,16 @@ To pick the monitor yourself, put `focus-at-startup` into its `output`.
 | Super+Shift+/ | show all keys |
 
 The menu shows these keys too.
+
+## Settings
+
+The menu explains each setting. These are the ones for frames and input:
+
+![The settings for frames and input, each with a short explanation](images/settings.png)
+
+And these for sound:
+
+![The settings for sound, with the sound card, the volume and the buffer](images/sound.png)
 
 ## Find a problem
 
