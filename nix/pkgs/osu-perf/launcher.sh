@@ -152,7 +152,7 @@ declare -A WHAT=(
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
-declare -A ROW_TITLE=([cardprofile]="  Card profile" [volume]="  Volume" [mesa_trim]="  Stutter fix" [mesa_scanout]="  Direct scanout fix" [slots]="  Frames per refresh"
+declare -A ROW_TITLE=([cardprofile]="  Card profile" [volume]="  Volume" [rate]="  Sample rate" [period]="  Period size" [periods]="  Buffer" [mesa_trim]="  Stutter fix" [mesa_scanout]="  Direct scanout fix" [slots]="  Frames per refresh"
   [fresh]="  Fresh input" [deadline]="  Compositor deadline")
 # The pages of the screen, in the order of its rows, and the settings on each.
 PAGES=(game graphics sound input extras)
@@ -207,7 +207,8 @@ on its first direct scanout, which can make the compositor miss a vblank. With t
 and on AMD iGPUs without displayable DCC (e.g. Ryzen 7000/9000 desktop graphics).
 Without it, the compositor can composite each frame of fullscreen osu on Wayland."
   [device]="A picked card is set as osu's output device before it starts, and PipeWire lets go of the card while osu runs.
-Nothing else can play on it until the game closes."
+Nothing else can play on it until the game closes.
+The rows below need a picked card."
   [cardprofile]="The same profiles as in pwvucontrol or pavucontrol. A profile picks the outputs of the card, such as its headphone jack, and sets
 its switches and volumes. osu plays on the card directly, but these stay as the profile left them, so a wrong one can also mute osu.
 A profile picked here is turned on before osu takes the card, and comes back when the game closes, also if another one was on before.
@@ -357,7 +358,7 @@ check() {
 }
 
 is_number() { [ -n "$1" ] && [ "$1" != unset ]; }
-rate() { if is_number "${VAL[rate]}"; then echo "${VAL[rate]}"; else echo "$DEFAULT_RATE"; fi; }
+rate() { if visible rate && is_number "${VAL[rate]}"; then echo "${VAL[rate]}"; else echo "$DEFAULT_RATE"; fi; }
 # The display protocol osu uses: wayland or x11.
 video() { echo "${VAL[video]}"; }
 
@@ -367,8 +368,10 @@ visible() {
     osu_src | fw_src) [ "${VAL[osu]}" = source ] ;;
     mesa) [ "$(video)" != x11 ] ;;
     mesa_trim | mesa_scanout) [ "$(video)" != x11 ] && [ "${VAL[mesa]}" != off ] ;;
-    periods) is_number "${VAL[period]}" ;;
     volume | cardprofile) [ "${VAL[device]}" != skip ] ;;
+    # Their variables also work without a device: alsaforce uses them for the one which osu opens.
+    rate | period) [ "${VAL[device]}" != skip ] || lock "$1" >/dev/null ;;
+    periods) visible period && is_number "${VAL[period]}" ;;
     # Settings of the patched osu-framework: only the patched build gets them.
     update | keydelay) reads_framework_settings ;;
     pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
@@ -386,8 +389,10 @@ unused_because() {
     mesa_trim | mesa_scanout)
       if [ "$(video)" = x11 ]; then echo "only on Wayland"; else echo "only with a patched Mesa"; fi
       ;;
-    periods) echo "only with a period size set" ;;
-    volume | cardprofile) echo "only with an ALSA device picked" ;;
+    volume | cardprofile | rate | period) echo "only with an ALSA device picked" ;;
+    periods)
+      if ! visible period; then unused_because period; else echo "only with a period size set"; fi
+      ;;
     update | keydelay) echo "only for the patched osu" ;;
     pacing)
       if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
@@ -1481,7 +1486,7 @@ deadline_support_text() {
 # row_warning ID: what to know about the pick, next to its row.
 row_warning() {
   warning "$1"
-  # alsaforce forces these on whichever device osu opens. Through PipeWire they only size
+  # Only their variables get here without a device. Through PipeWire they only size
   # osu's connection to it, and PipeWire's quantum and buffer add their latency on top.
   if [ "${VAL[device]}" = skip ] && [[ " rate period periods " == *" $1 "* ]] && is_number "${VAL[$1]}" && visible "$1"; then
     warn "pick a card as the ALSA device: with osu's Default output, PipeWire adds its own latency"
@@ -1516,7 +1521,7 @@ summary() {
       for id in cardprofile:current volume:desktop rate:unset; do
         ! visible "${id%%:*}" || [ "${VAL[${id%%:*}]}" = "${id#*:}" ] || picked "${id%%:*}"
       done
-      if is_number "${VAL[period]}"; then
+      if visible periods; then
         frames="${ALSAFORCE_BUFFER:-$((VAL[period] * VAL[periods]))}"
         picked period "$(ms "$frames" "$(rate)") buffer"
       fi
@@ -2505,14 +2510,15 @@ fi
 KEY="${VAL[device]}"
 period="${ALSAFORCE_PERIOD:+$ALSAFORCE_PERIOD frames}"
 buffer="${ALSAFORCE_BUFFER:+$ALSAFORCE_BUFFER frames}"
-settings="$(rate) Hz, period ${period:-of osu}, buffer ${buffer:-of osu}"
 if [ "$KEY" != skip ]; then
+  settings="$(rate) Hz, period ${period:-of osu}, buffer ${buffer:-of osu}"
   resolve_device
   set_osu_device
   take_card
   info "playing on $KEY ($BASS_NAME) at $settings; nothing else can use it until the game closes"
 else
-  info "playing on the audio device selected in osu at $settings"
+  settings="${ALSAFORCE_RATE:+, $ALSAFORCE_RATE Hz}${period:+, period $period}${buffer:+, buffer $buffer}"
+  info "playing on the audio device selected in osu${settings:+ with ${settings#, }}"
 fi
 [ -z "${OSU_FRAMEWORK_MAXIMUM_FPS:-}" ] || info "updating at up to $OSU_FRAMEWORK_MAXIMUM_FPS Hz"
 [ "${OSU_FRAMEWORK_KEY_DELAY:-0}" = 0 ] || info "registering keyboard clicks $OSU_FRAMEWORK_KEY_DELAY ms late, like stable"
