@@ -240,7 +240,7 @@ Caveats:
 - It is the same as a slower keyboard: hits and hit sounds come later by the same time.
 - A click slightly too late, when the cursor already leaves the circle, misses more easily.
 - Mouse buttons are not delayed.
-- Needs an osu-framework source with OSU_FRAMEWORK_KEY_DELAY; others ignore it. Versions before 2026-12-24 read 0.5 ms as off."
+- Needs an osu-framework source with OSU_FRAMEWORK_KEY_DELAY; others ignore it."
   [pacing]="With it enabled, osu measures how long frames take to render,
 and based on this, times each next frame to finish just before the compositor needs it.
 
