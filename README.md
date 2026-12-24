@@ -128,7 +128,8 @@ It cannot explain every stutter: some stay "unknown", and then the kernel traces
 
 ## Tested hardware
 
-So far, the frame pacing was tested on two computers, both with NixOS, Linux 7.3, and a patched niri:
+So far, the frame pacing was tested on two computers.
+Both run NixOS with its stock Linux 7.3 kernel, so no patched or real-time kernel is necessary, and a patched niri:
 
 | | Laptop | Desktop |
 |---|---|---|
