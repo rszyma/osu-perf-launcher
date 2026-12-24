@@ -35,7 +35,6 @@ const CPU_TIP: &str =
     "echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor";
 const GPU_TIP: &str =
     "echo high | sudo tee /sys/class/drm/card*/device/power_dpm_force_performance_level";
-const WATCH_TIP: &str = "to see what the kernel did: osu-perf doctor --watch";
 
 #[derive(Debug, Clone, Copy)]
 pub struct Selection {
@@ -896,7 +895,7 @@ impl View<'_> {
                     format!("up to {slowest:.2} ms for a frame, usually {usual:.2}")
                 };
                 match self.gpu_reason() {
-                    Some(reason) => (format!("{text}: {reason}"), Some(self.gpu_tip())),
+                    Some(reason) => (format!("{text}: {reason}"), self.gpu_tip()),
                     None => (text, None),
                 }
             }
@@ -910,8 +909,8 @@ impl View<'_> {
                 };
                 let text = format!("up to {slowest:.2} ms to {what} a frame, usually {usual:.2}");
                 match self.cpu_reason() {
-                    Some(reason) => (format!("{text}: {reason}"), Some(self.cpu_tip())),
-                    None => (text, Some(WATCH_TIP.to_owned())),
+                    Some(reason) => (format!("{text}: {reason}"), self.cpu_tip()),
+                    None => (text, None),
                 }
             }
             Cause::Game => (format!("no new frame in time, for up to {gap:.0} ms"), None),
@@ -928,12 +927,8 @@ impl View<'_> {
             Cause::Display => {
                 let frames = plural(summary.count, "frame");
                 let text = format!("{frames} shown late although niri was in time");
-                let tip = if self.interactive {
-                    format!("press d to check the settings · {WATCH_TIP}")
-                } else {
-                    WATCH_TIP.to_owned()
-                };
-                (text, Some(tip))
+                let tip = "press d to check the settings";
+                (text, self.interactive.then(|| tip.to_owned()))
             }
             Cause::Missed => {
                 let frames = plural(summary.count, "frame");
@@ -1043,19 +1038,15 @@ impl View<'_> {
         }
     }
 
-    /// How to change the setting which made the GPU slow. If the settings were good, how to look further.
-    fn gpu_tip(&self) -> String {
-        if self.gpu_suspect(self.clocks_during(Cause::Gpu)).is_none() {
-            return WATCH_TIP.to_owned();
-        }
-        self.tip_of("GPU clocks", GPU_TIP)
+    /// How to change the setting which made the GPU slow, unless the settings were good.
+    fn gpu_tip(&self) -> Option<String> {
+        self.gpu_suspect(self.clocks_during(Cause::Gpu))?;
+        Some(self.tip_of("GPU clocks", GPU_TIP))
     }
 
-    fn cpu_tip(&self) -> String {
-        if self.cpu_suspect(self.clocks_during(Cause::Cpu)).is_none() {
-            return WATCH_TIP.to_owned();
-        }
-        self.tip_of("CPU clocks", CPU_TIP)
+    fn cpu_tip(&self) -> Option<String> {
+        self.cpu_suspect(self.clocks_during(Cause::Cpu))?;
+        Some(self.tip_of("CPU clocks", CPU_TIP))
     }
 
     /// The doctor knows the exact file, for example.
