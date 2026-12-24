@@ -2064,8 +2064,7 @@ estimate_choices() {
 pretty_estimate() {
   local g=$'\e[32m' y=$'\e[33m' r=$'\e[0m'
   case "$1" in
-    "built already") echo "${g}✔${r} built already" ;;
-    "nothing to build") echo "${g}✔${r} nothing to build" ;;
+    "built already" | "nothing to build") echo "${g}✔${r} ready" ;;
     download*) echo "${y}↓${r} $1" ;;
     *) echo "$1" ;;
   esac
