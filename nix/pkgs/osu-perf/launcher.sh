@@ -864,7 +864,6 @@ remember() {
     [ "$v" != "$old" ] || continue
     mkdir -p "$(settings_dir)"
     printf "%s\n" "$v" >"$(settings_dir)/${FILE[$id]}"
-    info "remembered your ${WHAT[$id]}: $(label "$id" "$v")"
   done
 }
 
@@ -938,22 +937,8 @@ load_profile() {
   for id in "${IDS[@]}"; do SAVED[$id]="${VAL[$id]}" SAVED_ORIGIN[$id]="${ORIGIN[$id]}"; done
 }
 
-# Saves the changed picks to the profile, as Launch does, and stays on the screen.
-save_picks() {
-  local id
-  remember_profile
-  if ! unsaved_changes; then
-    STATUS="nothing to save"
-    return
-  fi
-  # Its lines would move the screen down: the status line says it instead.
-  remember 2>/dev/null
-  for id in "${IDS[@]}"; do SAVED[$id]="${VAL[$id]}" SAVED_ORIGIN[$id]="${ORIGIN[$id]}"; done
-  STATUS="saved to the profile \"$PROFILE\""
-}
-
 # Whether a pick differs from the remembered one.
-unsaved_changes() {
+has_changes() {
   local id
   for id in "${IDS[@]}"; do [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || return 0; done
   return 1
@@ -995,10 +980,10 @@ remember_profile() {
   fi
 }
 
-# Switches to profile NAME. Asks first if the picks have unsaved changes.
+# Switches to profile NAME. Asks first if picks have changed, as only Launch saves them.
 switch_profile() {
-  if unsaved_changes &&
-    ! gum confirm "Drop the unsaved changes of the profile \"$PROFILE\"?" --default=false; then
+  if has_changes &&
+    ! gum confirm "Drop the changes of the profile \"$PROFILE\"?" --default=false; then
     return 1
   fi
   PROFILE="$1" PROFILE_PICKED=1
@@ -1078,7 +1063,7 @@ gum() {
 # A list on the terminal, like gum choose, which also tells left, right and
 # Del apart (gum has no such keys).
 # menu HINT HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (the key of the row)
-# and ACTION (enter, left, right, del, save or undo; or refresh, when the function MENU_POLL,
+# and ACTION (enter, left, right, del or undo; or refresh, when the function MENU_POLL,
 # called while no key is pressed, succeeds). The cursor starts on the row with
 # key AT; rows with the key "section" are headings. Fails on Esc and Ctrl+Q, with
 # ACTION esc or quit.
@@ -1154,8 +1139,8 @@ menu() {
       down | j) cur=$(((cur + 1) % n)) step=1 ;;
       home | pgup) cur=0 step=1 ;;
       end | pgdn) cur=$((n - 1)) step=-1 ;;
-      enter | left | right | del | h | l | esc | quit | s | u)
-        case "$KEY" in h) KEY=left ;; l) KEY=right ;; s) KEY=save ;; u) KEY=undo ;; esac
+      enter | left | right | del | h | l | esc | quit | u)
+        case "$KEY" in h) KEY=left ;; l) KEY=right ;; u) KEY=undo ;; esac
         PICKED="${keys[cur]}" ACTION="$KEY"
         [ "$KEY" != esc ] && [ "$KEY" != quit ] || return 1
         return 0
@@ -1197,7 +1182,7 @@ profile_menu() {
         name="$PICKED"
         mkdir -p "$PROFILES/$name"
         if [ "$copy" = "<copy>" ]; then
-          # The picks as the screen shows them, unsaved changes too.
+          # The picks as the screen shows them, the changed ones too.
           PROFILE="$name" PROFILE_PICKED=1
           remember 2>/dev/null
           load_profile
@@ -1554,7 +1539,7 @@ page_rows() {
     [ "$pad" -ge 0 ] || pad=0
     padded="$value$(printf "%*s" "$pad" "")"
     ! visible "$id" || padded="$(value_color "$id" "${VAL[$id]}")$padded"$'\e[0m'
-    # A value changed since the last save gets a yellow dot after it.
+    # A value changed since the last launch gets a yellow dot after it.
     if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
       padded+=" "$'\e[33m●\e[0m'
     else
@@ -1582,7 +1567,7 @@ page_rows() {
 # its row, one at a time, and so do the choices of a setting.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local quitting=0 shown=0 page="" id other section=() args=() line header problem at=launch pad changed hint title arrow
+  local shown=0 page="" id other section=() args=() line header problem at=launch pad changed hint title arrow
   local -A COLUMN=()
   local errors
   # Output between two frames would move the screen down: errors of building
@@ -1635,17 +1620,8 @@ main_menu() {
     MENU_HELP=(
       [launch]="starts osu"
       [launch_live]="starts osu and shows here what makes it stutter"
-      [save]="to the profile \"$PROFILE\""
       [doctor]="checks the system and a running osu"
     )
-    if [ "$changed" = 1 ]; then
-      MENU_HELP[launch]+=", without saving the changes"
-      MENU_HELP[launch_live]+=", without saving the changes"
-      args+=($'\e[33m  Save changes\e[0m' save)
-    else
-      MENU_HELP[save]="nothing changed"
-      args+=($'\e[2m  Save changes\e[0m' save)
-    fi
     args+=("  Doctor" doctor)
     [ -z "${OSU_PERF_LAUNCHER_KEYS:-}" ] ||
       args+=("" section "$GRAY$OSU_PERF_LAUNCHER_KEYS"$'\e[0m' section)
@@ -1657,7 +1633,7 @@ main_menu() {
     # status line are blank when there is nothing to show.
     header="osu-perf: Enter opens a group of settings or launches osu. Ctrl+Q quits."
     if [ "$changed" = 1 ]; then
-      header+=$'\n\e[33m●\e[0m\e[38;5;99m changed and not saved yet: s saves, u undoes.'
+      header+=$'\n\e[33m●\e[0m\e[38;5;99m changed since last launch'
     else
       header+=$'\n'
     fi
@@ -1667,7 +1643,7 @@ main_menu() {
     hint="↑↓ move • enter open"
     [ -z "$page" ] || hint="↑↓ move • ←→ change • enter open • esc close"
     [ -z "$OPEN" ] || hint="↑↓ move • enter pick • esc close"
-    [ "$changed" = 0 ] || hint+=" • s save • u undo"
+    [ "$changed" = 0 ] || hint+=" • u undo"
     hint+=" • ctrl+q quit"
     # Keys pressed before the first frame, such as Enter while nix still downloads the launcher,
     # would start osu before anyone sees the menu.
@@ -1677,28 +1653,22 @@ main_menu() {
     fi
     menu "$hint" "$header" "$at" "${args[@]}" || {
       MENU_POLL=""
-      # Moving the cursor in between makes it a new first press.
-      [ "$PICKED" = "$at" ] || quitting=0
       at="$PICKED"
       # Esc is easy to press once too often on the way back from a list.
       if [ "$ACTION" != quit ] && [ -n "$OPEN" ]; then
-        at="$OPEN" OPEN="" quitting=0
+        at="$OPEN" OPEN=""
         continue
       elif [ "$ACTION" != quit ] && [ -n "$page" ]; then
-        at="page:$page" page="" quitting=0
+        at="page:$page" page=""
         continue
       elif [ "$ACTION" != quit ]; then
-        STATUS="Ctrl+Q quits" quitting=0
-        continue
-      elif [ "$changed" = 1 ] && [ "$quitting" = 0 ]; then
-        STATUS="$(warn "the changes are not saved: s saves them, Ctrl+Q again quits without")" quitting=1
+        STATUS="Ctrl+Q quits"
         continue
       fi
       menu_erase
       rm -f "$errors"
       return 1
     }
-    [ "$ACTION" = refresh ] || quitting=0
     MENU_POLL=""
     at="$PICKED"
     case "$ACTION:$PICKED" in
@@ -1726,12 +1696,11 @@ main_menu() {
       enter:about* | right:about) OPEN_HELP=$((1 - OPEN_HELP)) at=about ;;
       right:choice:* | right:about:*) ;;
       "enter:$OPEN") OPEN="" ;;
-      save:* | enter:save) save_picks ;;
       undo:*)
         for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
         [ "$changed" = 0 ] || STATUS="undid the changes"
         ;;
-      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:save | right:save | left:page:* | del:*) ;;
+      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:page:* | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.
         if ! visible "$PICKED"; then
@@ -2473,11 +2442,7 @@ if have_terminal; then
     NO_HOLD=1
     die "nothing picked"
   }
-  if unsaved_changes; then
-    info "the changed settings are only for this launch, as they are not saved"
-  else
-    remember
-  fi
+  remember
 else
   update_card_rates
   problem="$(problems)"
