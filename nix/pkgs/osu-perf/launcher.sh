@@ -232,9 +232,7 @@ Only the patched build reads it."
   [keydelay]="Stable reads the keys and the cursor together, once per frame. So it judges a click where the cursor is slightly after the key press,
 and a click slightly too early, while the cursor still moves to the circle, can hit. Lazer judges it where the cursor was at the press.
 
-In stable, the delay is half a frame on average, so it depends on your fps there:
-- Unlimited, often 1000 to 2000 fps or more: 0.5 to 0.25 ms or less.
-- The default limiter: 0.5 ms on a display with 120 Hz or more (960 fps), 1 ms at 60 Hz (480 fps).
+In stable, the delay is half a frame on average: 0.5 ms at 1000 fps, 0.25 ms at 2000 fps.
 
 Caveats:
 - It is the same as a slower keyboard: hits and hit sounds come later by the same time.
