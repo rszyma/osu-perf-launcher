@@ -283,6 +283,19 @@ def summary_names_the_mesa_fixes_which_are_off():
         assert blue == ["default", BLUE, BLUE][: len(blue)], blue
 
 
+def summary_has_the_buffer_of_the_card():
+    for picks, text, color in (
+        ({}, "as set in osu", "default"),
+        ({"soundcard": "Fake 0"}, "Fake,0 · 20 ms buffer", "default"),
+        ({"soundcard": "Fake 0", "period": "128"}, "Fake,0 · 5.80 ms buffer", BLUE),
+    ):
+        m = Launcher(picks=picks)
+        m.go("Sound")
+        line = m.line()
+        assert re.search(rf"Sound +{text}( +⚠.*)?$", line), line
+        assert m.screen.buffer[m.row()][line.index(text) + len(text) - 1].fg == color, line
+
+
 def choices_which_ask_have_a_dot():
     m = Launcher()
     for group, name, asks in (
@@ -605,7 +618,8 @@ TESTS = [
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
     no_gray_values_extras, no_gray_summaries,
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,
-    summary_names_the_mesa_fixes_which_are_off, sources, undo,
+    summary_names_the_mesa_fixes_which_are_off, summary_has_the_buffer_of_the_card,
+    sources, undo,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,

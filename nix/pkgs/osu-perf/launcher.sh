@@ -1614,6 +1614,8 @@ summary() {
       if visible periods; then
         frames="${ALSAFORCE_BUFFER:-$((VAL[period] * VAL[periods]))}"
         picked period "${ ms "$frames" "${ rate; }"; } buffer"
+      elif visible period && [ -z "${ALSAFORCE_BUFFER:-}" ]; then
+        item $'\e[0m' "$((2 * DEFAULT_PERIOD_MS)) ms buffer"
       fi
       ;;
     input)
