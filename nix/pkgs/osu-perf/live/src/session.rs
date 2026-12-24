@@ -115,6 +115,9 @@ pub struct Late {
 pub struct Frame {
     /// When it was shown, in microseconds of the monotonic clock.
     pub shown: u64,
+    /// The refresh of the output which showed it, in microseconds, and whether it has VRR.
+    pub refresh_us: u32,
+    vrr: bool,
     /// Since the frame of the game shown before it, in microseconds. 0 after a break.
     pub gap: u32,
     /// How many refreshes the frame before stayed longer than usual.
@@ -141,16 +144,23 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn new(niri: &NiriFrame, ready: u64, osu: Option<&OsuFrame>) -> Self {
+    fn new(waiting: &Waiting, osu: Option<&OsuFrame>) -> Self {
+        let Waiting { niri, ready, .. } = waiting;
         let us = |ns: Option<u64>| ns.map(|ns| ns / 1000);
         let known = osu.and_then(|osu| {
             let (update, swap) = (us(osu.update)?, us(osu.swap)?);
             let update_end = us(osu.update_end).unwrap_or(update);
             // The draw thread can start before the update frame which it draws is done.
             let draw = us(osu.draw).unwrap_or(swap).max(update_end);
-            Some([update, update_end, draw, swap, us(osu.gpu).unwrap_or(ready)])
+            Some([
+                update,
+                update_end,
+                draw,
+                swap,
+                us(osu.gpu).unwrap_or(*ready),
+            ])
         });
-        let first = known.unwrap_or([ready; NIRI + 1]);
+        let first = known.unwrap_or([*ready; NIRI + 1]);
 
         let mut starts = [0; STEPS];
         let mut last = 0;
@@ -162,6 +172,8 @@ impl Frame {
         }
         Self {
             shown: niri.shown_us,
+            refresh_us: waiting.refresh_us,
+            vrr: waiting.vrr,
             gap: 0,
             lost: 0,
             stay: 1,
@@ -194,6 +206,20 @@ impl Frame {
     pub fn latency(&self, full: bool) -> f32 {
         self.latency_us(full) as f32 / 1000.
     }
+
+    /// In milliseconds.
+    pub fn refresh(&self) -> f32 {
+        self.refresh_us as f32 / 1000.
+    }
+}
+
+/// A frame of the game from niri, which waits for its osu! frame.
+#[derive(Debug, Clone, Copy)]
+struct Waiting {
+    niri: NiriFrame,
+    ready: u64,
+    refresh_us: u32,
+    vrr: bool,
 }
 
 /// How often each latency came, in bins of `BIN_US`.
@@ -323,6 +349,8 @@ pub struct CauseSummary {
 pub struct Summary {
     pub frames: u32,
     pub refreshes: u64,
+    /// How long these refreshes took, in microseconds.
+    time: u64,
     /// The frames which the compositor drew itself, instead of direct scanout.
     pub composited: u32,
     pub count: u32,
@@ -336,6 +364,7 @@ impl Summary {
     pub fn add(&mut self, frame: &Frame) {
         self.frames += 1;
         self.refreshes += u64::from(frame.stay);
+        self.time += u64::from(frame.stay) * u64::from(frame.refresh_us);
         self.composited += u32::from(!frame.direct_scanout);
         let Some(cause) = frame.cause else { return };
         if frame.after_break {
@@ -436,7 +465,7 @@ pub struct SoundSummary {
     pub ran_out: u32,
 }
 
-/// The output which shows the game.
+/// The output which showed the newest frame of the game.
 #[derive(Debug, Clone, Default)]
 pub struct Output {
     pub name: String,
@@ -448,6 +477,17 @@ pub struct Output {
 }
 
 impl Output {
+    fn new(name: &str, niri: &NiriOutput) -> Self {
+        Self {
+            name: name.to_owned(),
+            refresh_us: niri.refresh_interval_us.unwrap_or(16_667) as u32,
+            vrr: niri.vrr && !niri.vrr_fixed,
+            adaptive: niri.adaptive,
+            budget_us: niri.budget_us,
+            headroom_us: niri.headroom_us,
+        }
+    }
+
     pub fn refresh(&self) -> f32 {
         self.refresh_us as f32 / 1000.
     }
@@ -486,7 +526,7 @@ pub struct Session {
     pub wall: WallClock,
 
     /// Frames of niri which wait for their osu! frame.
-    waiting: VecDeque<(NiriFrame, u64)>,
+    waiting: VecDeque<Waiting>,
     osu_frames: BTreeMap<u64, OsuFrame>,
     /// The lines of osu! with frames which missed their refresh: when they start and end.
     misses: VecDeque<(u64, u64)>,
@@ -524,6 +564,8 @@ pub struct Session {
     pub typical: Typical,
     pub ready_typical: Typical,
     full_frames: u32,
+    /// How many of the frames in maps each refresh rate showed, by the refresh in microseconds.
+    pub rates: BTreeMap<u32, u32>,
     /// Without the frames right after a break or a start.
     pub spread: Spread,
     /// Waits of the button presses until their update, in microseconds.
@@ -674,7 +716,7 @@ impl Session {
             missed => format!("it missed {missed} of {of}, although it had a frame"),
         };
         // More time costs latency in each frame, so a few misses are not worth it.
-        let minutes = self.summary.refreshes as f32 * self.output.refresh() / 60_000.;
+        let minutes = self.summary.time as f32 / 60e6;
         let bad = self.niri_missed >= 3 && self.niri_missed as f32 > minutes;
         let (option, now) = match (self.output.adaptive, self.output.vrr) {
             (true, false) => ("max-render-time-headroom", self.output.headroom_us),
@@ -863,9 +905,12 @@ impl Session {
         }
         self.commits = Some((any.monotonic_us, any.content_commits));
 
-        for (name, output) in outputs {
+        // After a move, the frames of two outputs can be in one line.
+        let mut shown = Vec::new();
+        for (name, niri) in outputs {
+            let output = Output::new(name, niri);
             let mut has_game = false;
-            for frame in &output.recent_frames {
+            for frame in &niri.recent_frames {
                 let last = self.last_numbers.get(name).copied();
                 if self.window.is_none() || frame.window_id != self.window {
                     self.last_numbers.insert(name.clone(), frame.number);
@@ -887,28 +932,32 @@ impl Session {
                     }
                 }
                 self.last_numbers.insert(name.clone(), frame.number);
-                self.niri_until = frame.shown_us;
-                // Without it, the frame shows nothing new of the game.
-                if let Some(ready) = frame.ready_us {
-                    self.waiting.push_back((*frame, ready));
-                }
+                shown.push((*frame, output.clone()));
             }
-            if let Some(missed) = output.missed {
+            if let Some(missed) = niri.missed {
                 let before = self.last_niri_missed.insert(name.clone(), missed);
                 if has_game && self.focused && self.is_in_map(any.monotonic_us) {
                     self.niri_missed += missed.saturating_sub(before.unwrap_or(missed));
                 }
             }
-            if has_game {
-                self.output = Output {
-                    name: name.clone(),
-                    refresh_us: output.refresh_interval_us.unwrap_or(16_667) as u32,
-                    vrr: output.vrr && !output.vrr_fixed,
-                    adaptive: output.adaptive,
-                    budget_us: output.budget_us,
-                    headroom_us: output.headroom_us,
-                };
+        }
+        shown.sort_by_key(|(frame, _)| frame.shown_us);
+        for (frame, output) in shown {
+            self.niri_until = frame.shown_us;
+            // Their refreshes come at other times, so this gap says nothing.
+            if !self.output.name.is_empty() && self.output.name != output.name {
+                self.interruptions.push_back(frame.shown_us - 1);
             }
+            // Without it, the frame shows nothing new of the game.
+            if let Some(ready) = frame.ready_us {
+                self.waiting.push_back(Waiting {
+                    niri: frame,
+                    ready,
+                    refresh_us: output.refresh_us,
+                    vrr: output.vrr,
+                });
+            }
+            self.output = output;
         }
         self.niri_until = self.niri_until.max(if self.focused {
             0
@@ -1061,9 +1110,9 @@ impl Session {
     }
 
     /// The frame which was planned for a refresh between these two shown frames.
-    fn find_late(&self, before: u64, shown: u64, normal: &[f32; STEPS]) -> Option<Late> {
-        let half = u64::from(self.output.refresh_us / 2);
-        let missed = before + half..shown.saturating_sub(half);
+    fn find_late(&self, before: u64, frame: &Frame, normal: &[f32; STEPS]) -> Option<Late> {
+        let half = u64::from(frame.refresh_us / 2);
+        let missed = before + half..frame.shown.saturating_sub(half);
         let us = |ns: Option<u64>| ns.map(|ns| ns / 1000);
         let late = self
             .late_frames
@@ -1108,8 +1157,8 @@ impl Session {
     }
 
     fn finish_seconds(&mut self, all: bool) {
-        while let Some((first, _)) = self.waiting.front() {
-            let second = first.shown_us / SECOND;
+        while let Some(first) = self.waiting.front() {
+            let second = first.niri.shown_us / SECOND;
             let end = (second + 1) * SECOND;
             if !all && (self.niri_until < end || self.osu_can_come(end)) {
                 return;
@@ -1117,23 +1166,24 @@ impl Session {
             let count = self
                 .waiting
                 .iter()
-                .take_while(|(frame, _)| frame.shown_us < end)
+                .take_while(|waiting| waiting.niri.shown_us < end)
                 .count();
             let frames: Vec<_> = self.waiting.drain(..count).collect();
             let frames = frames
                 .into_iter()
-                .map(|(frame, ready)| {
-                    let osu = self.take_osu_frame(frame.shown_us);
-                    let missed = self.has_miss(frame.shown_us);
+                .map(|waiting| {
+                    let shown = waiting.niri.shown_us;
+                    let osu = self.take_osu_frame(shown);
+                    let missed = self.has_miss(shown);
                     // A new state starts in the update which reports it.
                     let update = osu.and_then(|osu| osu.update).map(|update| update / 1000);
                     // Without the focus, a map can go on, but osu! neither paces nor logs its frames.
                     let paced = self.in_map.is_empty() || osu.is_some();
-                    let in_map = paced && self.is_in_map(update.unwrap_or(frame.shown_us));
+                    let in_map = paced && self.is_in_map(update.unwrap_or(shown));
                     Frame {
                         missed,
                         in_map,
-                        ..Frame::new(&frame, ready, osu.as_ref())
+                        ..Frame::new(&waiting, osu.as_ref())
                     }
                 })
                 .collect();
@@ -1142,7 +1192,6 @@ impl Session {
     }
 
     fn finish_second(&mut self, time: u64, mut frames: Vec<Frame>) {
-        let refresh = self.output.refresh_us.max(1);
         let longest_freeze = if self.is_osu() {
             LONGEST_FREEZE
         } else {
@@ -1168,13 +1217,15 @@ impl Session {
         }
 
         // With VRR, the display follows the game, so its own rhythm is the refresh.
-        let mut unit = refresh;
-        if self.output.vrr {
-            let mut gaps: Vec<u32> = frames.iter().map(|f| f.gap).filter(|g| *g > 0).collect();
-            gaps.sort_unstable();
-            unit = unit.max(gaps.get(gaps.len() / 2).copied().unwrap_or(0));
-        }
+        let with_vrr = frames.iter().filter(|frame| frame.vrr && frame.gap > 0);
+        let mut gaps: Vec<u32> = with_vrr.map(|frame| frame.gap).collect();
+        gaps.sort_unstable();
+        let rhythm = gaps.get(gaps.len() / 2).copied().unwrap_or(0);
         for frame in &mut frames {
+            let mut unit = frame.refresh_us.max(1);
+            if frame.vrr {
+                unit = unit.max(rhythm);
+            }
             frame.stay = ((frame.gap + unit / 2) / unit).clamp(1, u32::from(u16::MAX)) as u16;
         }
         // osu! wants a new frame for each refresh, so it is never at half the rate on purpose.
@@ -1198,7 +1249,7 @@ impl Session {
             if frame.gap > 0 && frame.stay > usual {
                 frame.lost = frame.stay - usual;
                 let shown_before = before.map_or(0, |before| before.shown);
-                frame.late = self.find_late(shown_before, frame.shown, &normal);
+                frame.late = self.find_late(shown_before, frame, &normal);
                 frame.cause = Some(self.find_cause(frame, &normal));
             }
             before = Some(*frame);
@@ -1229,6 +1280,7 @@ impl Session {
                 self.spread.add(frame);
             }
             self.full_frames += u32::from(frame.full);
+            *self.rates.entry(frame.refresh_us).or_default() += 1;
             self.summary.add(frame);
         }
         let second = self.second_of(time, &frames, usual);
@@ -1276,7 +1328,8 @@ impl Session {
             if frame.full {
                 second.latency.add(frame.latency_us(true));
                 let steps = frame.steps();
-                load += steps[UPDATES].max(steps[DRAWS]).max(steps[GPU]);
+                load +=
+                    steps[UPDATES].max(steps[DRAWS]).max(steps[GPU]) / frame.refresh().max(0.001);
                 full += 1;
             }
             let slower = second.slowest.is_none_or(|slowest| {
@@ -1288,22 +1341,21 @@ impl Session {
             }
         }
         if full > 0 {
-            let refresh = self.output.refresh_us.max(1);
-            second.load = Some(load / full as f32 / (refresh as f32 / 1000.));
+            second.load = Some(load / full as f32);
         }
         second
     }
 
     /// Why the frame did not come in time for the VBlank before it.
     fn find_cause(&self, frame: &Frame, normal: &[f32; STEPS]) -> Cause {
-        let refresh = self.output.refresh_us;
+        let refresh = frame.refresh_us;
         let steps = frame.steps();
         let long = u64::from(frame.gap) >= FREEZE && frame.stay >= 4;
 
         // niri takes what is ready when it starts, so many ms before the VBlank.
         let lead = ((normal[RENDERS] + normal[WAITS_FOR_SCREEN]) * 1000.) as u32;
         let ready = frame.starts[NIRI];
-        if !self.output.vrr && ready >= refresh + lead + refresh / 50 {
+        if !frame.vrr && ready >= refresh + lead + refresh / 50 {
             let started = frame.starts[RENDERS];
             let queued = frame.starts[WAITS_FOR_SCREEN];
             return if started > refresh && queued > refresh {
@@ -1694,7 +1746,7 @@ mod tests {
 
         // Two minutes with one frame which had less time left than the others.
         session.niri_missed = 0;
-        session.summary.refreshes = 121_000_000 / u64::from(session.output.refresh_us);
+        session.summary.time = 121_000_000;
         session.spread.left = Histogram::default();
         session.spread.left.add(700);
         (0..5000).for_each(|_| session.spread.left.add(1200));
@@ -1859,6 +1911,100 @@ mod tests {
         let session = play(&format!("{old}\n{recording}"));
         assert_eq!(session.seconds.len(), play(&recording).seconds.len());
         assert!(!session.seconds.is_empty());
+    }
+
+    /// Twelve good seconds of a game which goes from one output to the other and back.
+    fn play_on_two_outputs(names: [&str; 2], refreshes: [u64; 2]) -> (Session, usize) {
+        const START: u64 = 1000 * SECOND;
+        let first = START + 4 * SECOND + SECOND / 2;
+        let second = START + 8 * SECOND + SECOND / 2;
+        // Which output shows the game at this time.
+        let at = |time: u64| usize::from((first..second).contains(&time));
+        let runs = refreshes.map(|refresh_us| {
+            let simulation = Simulation {
+                refresh_us,
+                ..Simulation::default()
+            };
+            let recording = simulation.run(&[Story::Good; 12]);
+            let lines = recording.lines().map(|line| input::parse(line).unwrap());
+            lines.map(Option::unwrap).collect::<Vec<_>>()
+        });
+        let [a, b] = runs;
+        let mut shown = 0;
+        let mut session = Session::default();
+        for (a, b) in a.into_iter().zip(b) {
+            session.add(match (a, b) {
+                (Input::Niri(a), Input::Niri(b)) => {
+                    let outputs = [a, b].into_iter().enumerate().map(|(i, mut outputs)| {
+                        let (_, mut output) = outputs.pop_first().unwrap();
+                        output.recent_frames.retain(|frame| at(frame.shown_us) == i);
+                        // niri counts the frames of each output.
+                        for frame in output.recent_frames.iter_mut() {
+                            if i == 0 && frame.shown_us >= second {
+                                frame.number -= (second - first) / refreshes[0];
+                            }
+                        }
+                        shown += output.recent_frames.len();
+                        (names[i].to_owned(), output)
+                    });
+                    Input::Niri(outputs.collect())
+                }
+                (Input::Osu(mut a), Input::Osu(b)) => {
+                    let on = |frame: &OsuFrame| at(frame.shown.unwrap() / 1000);
+                    a.frames.retain(|frame| on(frame) == 0);
+                    a.frames
+                        .extend(b.frames.iter().filter(|frame| on(frame) == 1));
+                    Input::Osu(a)
+                }
+                (a, _) => a,
+            });
+        }
+        session.finish();
+        (session, shown)
+    }
+
+    #[test]
+    fn follows_the_game_to_another_output() {
+        for names in [["DP-1", "DP-2"], ["DP-2", "DP-1"]] {
+            for refreshes in [[5556, 16667], [16667, 5556], [6944, 6060]] {
+                let (session, shown) = play_on_two_outputs(names, refreshes);
+                let about = format!("{names:?} {refreshes:?}");
+                assert_eq!(session.summary.frames as usize, shown, "{about}");
+                assert_eq!(session.output.name, names[0], "{about}");
+                let lost = (session.summary.lost, session.summary.lost_after_break);
+                assert_eq!(lost, (0, 0), "{about}");
+                assert!(session.missing <= 1, "{about}: {}", session.missing);
+                let rates: Vec<u64> = session.rates.keys().map(|rate| (*rate).into()).collect();
+                let mut both = refreshes.to_vec();
+                both.sort_unstable();
+                assert_eq!(rates, both, "{about}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_other_output_changes_nothing() {
+        let recording = Simulation::default().run(&story("mixed"));
+        let alone = play(&recording);
+        let mut session = Session::default();
+        for line in recording.lines() {
+            let mut line = input::parse(line).unwrap().unwrap();
+            if let Input::Niri(outputs) = &mut line {
+                let mut other = outputs["HDMI-A-2"].clone();
+                other.refresh_interval_us = Some(16_667);
+                for frame in &mut other.recent_frames {
+                    (frame.window_id, frame.ready_us) = (None, None);
+                }
+                outputs.insert("DP-1".to_owned(), other.clone());
+                outputs.insert("HDMI-A-3".to_owned(), other);
+            }
+            session.add(line);
+        }
+        session.finish();
+        assert_eq!(session.output.name, "HDMI-A-2");
+        assert_eq!(session.summary.frames, alone.summary.frames);
+        assert_eq!(causes(&session), causes(&alone));
+        assert_eq!((session.missing, session.rates.len()), (0, 1));
     }
 
     #[test]

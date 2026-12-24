@@ -437,6 +437,15 @@ impl View<'_> {
             }
             lines.push(line);
         }
+        if session.rates.len() > 1 {
+            let rates = session.rates.iter().map(|(refresh, frames)| {
+                let hz = 1e6 / (*refresh).max(1) as f32;
+                format!("{hz:.0} Hz ({})", plural(*frames, "frame"))
+            });
+            let rates: Vec<_> = rates.collect();
+            let text = format!("The numbers mix refresh rates: {}.", rates.join(", "));
+            lines.push(Line::styled(text, color(Color::Warn)));
+        }
         if session.missing > 0 {
             let text = format!("{} frames are missing in the data.", session.missing);
             lines.push(Line::styled(text, color(Color::Warn)));
@@ -1253,7 +1262,7 @@ impl View<'_> {
         lines.extend(below);
 
         if frame.gap > 0 {
-            let refresh = session.output.refresh();
+            let refresh = frame.refresh();
             lines.push(Line::new());
             let gap = frame.gap as f32 / 1000.;
             let mut line = self.step_line("", "since the frame before", refresh, Some(gap));
@@ -1309,7 +1318,7 @@ impl View<'_> {
 
     /// Why a step was slow in this frame.
     fn notes(&self, frame: &Frame, typical: &[f32; STEPS]) -> [Option<String>; STEPS] {
-        let refresh = self.session.output.refresh();
+        let refresh = frame.refresh();
         let steps = frame.steps();
         let slow = |i: usize| steps[i] - typical[i] > refresh * 0.05;
         let second = frame.shown / 1_000_000;
@@ -1373,11 +1382,11 @@ impl View<'_> {
     fn zoom(&self, selection: &Selection) -> Vec<Line> {
         let session = self.session;
         let full = session.full();
-        let refresh = session.output.refresh();
+        let refresh = selection.frame.refresh();
         let columns = self.width.saturating_sub(LEFT + 14).clamp(20, ZOOM_COLUMNS);
         let center = columns * 7 / 10;
         let selected = selection.frame.shown as i64;
-        let unit = i64::from(session.output.refresh_us.max(1));
+        let unit = i64::from(selection.frame.refresh_us.max(1));
 
         let mut cells: Vec<Option<Frame>> = vec![None; columns];
         // The refreshes which had to show the frame before them again.

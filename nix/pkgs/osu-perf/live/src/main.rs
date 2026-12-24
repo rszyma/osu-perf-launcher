@@ -658,7 +658,7 @@ impl LastLatency {
     fn of(&self, session: &Session) -> Option<f32> {
         let (refresh, latency) = self.0?;
         let same = refresh.abs_diff(session.output.refresh_us) < 50;
-        (same && session.is_osu() && session.full()).then_some(latency)
+        (same && session.rates.len() == 1 && session.is_osu() && session.full()).then_some(latency)
     }
 
     /// Compares the next session with this one, if it was long enough to mean something.
@@ -667,7 +667,7 @@ impl LastLatency {
         let Some(latency) = session.typical_latency() else {
             return;
         };
-        if !long || !session.is_osu() || !session.full() {
+        if !long || session.rates.len() != 1 || !session.is_osu() || !session.full() {
             return;
         }
         self.0 = Some((session.output.refresh_us, latency));
