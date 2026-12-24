@@ -512,8 +512,8 @@ load() {
       VAL[$id]="$v" ORIGIN[$id]=env
       continue
     fi
-    [ -r "$(settings_dir)/${FILE[$id]}" ] || continue
-    read -r v <"$(settings_dir)/${FILE[$id]}" || true
+    [ -r "${ settings_dir; }/${FILE[$id]}" ] || continue
+    read -r v <"${ settings_dir; }/${FILE[$id]}" || true
     case "$id" in
       device) v="${v/ /,}" ;;                # "<card id> <device>" in the file
       # Their names in earlier versions.
@@ -527,7 +527,8 @@ load() {
     if [ "$id" = device ] && [ -n "$v" ] || check "$id" "$v"; then
       VAL[$id]="$v" ORIGIN[$id]=remembered
     elif [ -n "$v" ]; then
-      info "ignoring the remembered ${WHAT[$id]} \"$v\": not valid"
+      # Not for the note of a profile: it would move the menu.
+      [ -n "${CHANGES_ONLY:-}" ] || info "ignoring the remembered ${WHAT[$id]} \"$v\": not valid"
     fi
   done
 
@@ -542,8 +543,8 @@ load() {
   # Earlier versions kept a buffer size in frames: it becomes whole periods.
   local buffer=""
   if [ "${ORIGIN[periods]}" = default ] && is_number "${VAL[period]}" &&
-    [ -r "$(settings_dir)/buffer" ]; then
-    read -r buffer <"$(settings_dir)/buffer" || true
+    [ -r "${ settings_dir; }/buffer" ]; then
+    read -r buffer <"${ settings_dir; }/buffer" || true
     if [[ $buffer =~ ^[1-9][0-9]{0,4}$ ]]; then
       v=$((buffer / VAL[period]))
       [ "$v" -ge 2 ] || v=2
@@ -1246,30 +1247,51 @@ LIVE_VIEW="" # set when the live view shows here while osu runs
 # What the typed name is for: <new>, <copy>, a profile to rename, or nothing.
 NAMING=""
 
+# profile_note NAME: what differs from a new profile, in the words of the closed groups.
+profile_note() {
+  local CHANGES_ONLY=1 page text out=""
+  if [ "$1" != "$PROFILE" ]; then
+    # load and summary use these instead of the ones of the profile in use.
+    local PROFILE="$1"
+    local -A VAL=() ORIGIN=()
+    load
+  fi
+  for page in "${PAGES[@]}"; do
+    text="${ summary "$page"; }"
+    out+="${text:+${out:+ · }$text}"
+  done
+  echo "$out"
+}
+declare -A PROFILE_NOTES=() # while the list is open
+
 # Adds the profiles to the args of main_menu, below the row of the profile.
 profile_rows() {
-  local name mark pad names width
+  local name mark pad i keys=() names=() notes=() marks=() width=0 profiles=()
   pad="${ printf "%24s" "";}"
-  while IFS= read -r name; do
+  mapfile -t profiles < <(list_profiles)
+  for name in "${profiles[@]}"; do
+    [ -n "${PROFILE_NOTES[$name]+x}" ] || PROFILE_NOTES[$name]="${ profile_note "$name"; }"
     mark="$GRAY○"$'\e[0m '
     [ "$name" != "$PROFILE" ] || mark="◉ "
-    if [ "$NAMING" = "$name" ]; then
-      args+=("$pad$mark$TYPED▏" "choice:$name")
-    else
-      args+=("$pad$mark$name" "choice:$name")
-    fi
+    keys+=("$name") names+=("$name") notes+=("${PROFILE_NOTES[$name]}") marks+=("$mark")
     MENU_ABOUT["choice:$name"]="Enter switches to it, r renames it, Del deletes it."
-  done < <(list_profiles)
+  done
   MENU_ABOUT["choice:$PROFILE"]="The profile in use. r renames it."
+  keys+=("<new>" "<copy>") names+=("new…" "copy…") marks+=("$ASKS" "$ASKS")
+  notes+=("starts with the defaults" "starts with the settings of \"$PROFILE\", as shown")
   # The notes stay in one column while a name is typed.
-  names=("new…" "copy…")
-  [ "$NAMING" != "<new>" ] || names[0]="$TYPED▏"
-  [ "$NAMING" != "<copy>" ] || names[1]="$TYPED▏"
-  width=12
-  for name in "${names[@]}"; do [ "${#name}" -le "$width" ] || width="${#name}"; done
-  for name in "${!names[@]}"; do names[name]+="${ printf "%*s" "$((width - ${#names[name]}))" ""; }"; done
-  args+=("$pad$ASKS${names[0]}  ${GRAY}starts with the defaults"$'\e[0m' "choice:<new>")
-  args+=("$pad$ASKS${names[1]}  ${GRAY}starts with the settings of \"$PROFILE\", as shown"$'\e[0m' "choice:<copy>")
+  for i in "${!keys[@]}"; do
+    [ "${keys[i]}" = "$NAMING" ] || [ "${#names[i]}" -lt "$width" ] || width="${#names[i]}"
+  done
+  [ "$width" -ge 12 ] || width=12
+  [ "${#TYPED}" -lt "$width" ] || [ -z "$NAMING" ] || width=$((${#TYPED} + 1))
+  for i in "${!keys[@]}"; do
+    [ "${keys[i]}" != "$NAMING" ] || names[i]="$TYPED▏"
+    name="${names[i]}"
+    # Padded by characters: printf pads by bytes.
+    [ -z "${notes[i]}" ] || name+="${ printf "%*s" "$((width - ${#name}))" ""; }  $GRAY${notes[i]}"$'\e[0m'
+    args+=("$pad${marks[i]}$name" "choice:${keys[i]}")
+  done
 }
 
 # Enter on NAME in the list: switches to the profile, or makes a new one with the typed name.
@@ -1610,8 +1632,12 @@ row_warning() {
 # line is empty without it.
 summary() {
   local out="" id frames
-  item() { out+="${out:+$GRAY · }$1$2"$'\e[0m'; }
-  picked() { item "${ value_color "$1" "${VAL[$1]}"; }" "${2:-${ label "$1" "${VAL[$1]}"; }}"; }
+  add() { if [ -n "${CHANGES_ONLY:-}" ]; then out+="${out:+ · }$2"; else out+="${out:+$GRAY · }$1$2"$'\e[0m'; fi; }
+  item() { [ -n "${CHANGES_ONLY:-}" ] || add "$@"; }
+  picked() {
+    [ -z "${CHANGES_ONLY:-}" ] || [ "${VAL[$1]}" != "${DEFAULT[$1]}" ] || return 0
+    add "${ value_color "$1" "${VAL[$1]}"; }" "${2:-${ label "$1" "${VAL[$1]}"; }}"
+  }
   case "$1" in
     game)
       picked osu
@@ -1656,7 +1682,11 @@ summary() {
           [ "${VAL[deadline]}" = 1 ] || picked deadline "no compositor deadline"
         fi
         [ "${VAL[update]}" = unset ] || picked update "${ label update "${VAL[update]}"; } updates"
-        [ "${VAL[keydelay]}" = 0 ] || picked keydelay "${ label keydelay "${VAL[keydelay]}"; } click delay"
+        if [ "${VAL[keydelay]}" = 0 ]; then
+          picked keydelay "no click delay"
+        else
+          picked keydelay "${ label keydelay "${VAL[keydelay]}"; } click delay"
+        fi
       fi
       ;;
     extras)
@@ -1787,7 +1817,7 @@ main_menu() {
     [ "$changed" = 0 ] || line+="  "$'\e[33m●\e[0m'"$GRAY changed since last launch"$'\e[0m'
     [ "$changed" = 0 ] || MENU_ABOUT[profile]+=" u undoes all changes."
     args+=("$line" profile)
-    [ "$OPEN" != profile ] || profile_rows
+    if [ "$OPEN" = profile ]; then profile_rows; else PROFILE_NOTES=(); fi
     args+=("" section)
     for other in "${PAGES[@]}"; do
       title="${PAGE_TITLE[$other]}" pad=$((26 - ${#title}))

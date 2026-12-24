@@ -580,6 +580,36 @@ def profiles():
     assert re.search(r"Profile +default$", m.line())
 
 
+def notes_of_the_profiles():
+    m = Launcher(picks={"mesa-fix": "on"})
+    folder = os.path.dirname(os.path.dirname(m.picks))
+    for name, picks in (
+        ("empty", {}),
+        ("giga", {"soundcard": "Fake 0", "period": "128", "click-delay": "0", "update-rate": "2000", "gamemode": "1"}),
+        ("release", {"osu": "release", "click-delay": "5", "display-protocol": "x11", "volume": "loud"}),
+    ):
+        os.makedirs(f"{folder}/{name}")
+        for file, value in picks.items():
+            with open(f"{folder}/{name}/{file}", "w") as f:
+                f.write(value + "\n")
+    m.go("Profile")
+    m.press("enter")
+    column = m.line().index("patched Mesa")
+    for name, note in (
+        ("◉ default", "patched Mesa"), ("○ empty", ""), ("○ giga", "Fake,0 · 5.80 ms buffer · 2000 Hz updates · no click delay · gamemode"),
+        ("○ release", "lazer-tracking · X11"),
+    ):  # fmt: skip
+        m.go(name, "up" if name == "◉ default" else "down")
+        line = m.line().rstrip()
+        assert re.search(rf"{name}( +{note})?$", line) and line[column:] == note, line
+    assert re.search(r"Profile +default$", m.text(), re.M)
+    # The settings in use did not change by reading the others.
+    assert re.search(r"Graphics +Wayland · patched Mesa", m.text()) and "●" not in m.text()
+    m.go("○ giga", "up")
+    m.press("enter", "enter")
+    assert re.search(r"○ default +patched Mesa$", m.text(), re.M) and re.search("◉ giga +Fake,0", m.line())
+
+
 def rename_a_profile():
     m = Launcher(picks={"display-protocol": "x11"})
     folder = os.path.dirname(os.path.dirname(m.picks))
@@ -647,7 +677,7 @@ TESTS = [
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
-    profiles, rename_a_profile, what_is_left_to_build,
+    profiles, notes_of_the_profiles, rename_a_profile, what_is_left_to_build,
 ]  # fmt: skip
 
 
