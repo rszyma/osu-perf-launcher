@@ -59,7 +59,14 @@ Typical reasons are:
 - the scheduler lets another program run first, or a tool limits osu! to a few CPU cores
 
 This is why the doctor is a part of this project.
-It has more than 20 checks for such problems, and says how to fix what it finds.
+It has more than 20 checks, and suggests a fix for most problems that it finds:
+
+| Where | Checks | Examples |
+|---|---|---|
+| System | 16 | CPU and GPU clocks, power, heat, timers, kernel preemption, gamemode, USB hubs |
+| Running osu! | 4 | thread priorities, CPU cores, audio buffer, environment variables |
+| Measured while you play | 4 | direct scanout, timing of niri, sound that cuts out, silence at the start of hit sounds |
+
 During play, the live view records each late frame, says which part was slow, such as the CPU, the GPU, or the compositor,
 and suggests what is wrong.
 It cannot explain every stutter: some stay "unknown", and then the kernel traces below can help.
