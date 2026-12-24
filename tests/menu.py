@@ -28,6 +28,7 @@ KEYS = {
 }  # fmt: skip
 FRAME_END = b"\x1b[?2026l"
 PINK = "ff87d7"
+BLUE = "87d7ff"
 
 ONE_DOWNLOAD = "this path will be fetched (271.7 MiB download, 900.0 MiB unpacked):\n  /nix/store/x-osu"
 TWO_DOWNLOADS = "these 2 paths will be fetched (1.4 GiB download, 3.0 GiB unpacked):\n  /nix/store/x-a\n  /nix/store/x-b"
@@ -210,7 +211,7 @@ def no_gray_values(group):
         while (line := m.line()) not in seen:
             seen.append(line)
             color = m.screen.buffer[m.row()][28].fg
-            assert line[28] != "—" and color in ("default", "87d787", "87d7ff"), f"{color}: {line}"
+            assert line[28] != "—" and color in ("default", BLUE), f"{color}: {line}"
             m.press("right")
         m.press("u")
         m.go(name, "up")
@@ -242,7 +243,30 @@ def no_gray_summaries():
     m = Launcher(picks={"frame-pacing": "0", "click-delay": "0"})
     for group in ("Graphics", "Sound", "Frames and input", "Extras"):
         m.go(group)
-        assert m.screen.buffer[m.row()][28].fg == "default", m.line()
+        assert m.screen.buffer[m.row()][28].fg in ("default", BLUE), m.line()
+
+
+def blue_differs_from_a_new_profile():
+    m = Launcher()
+
+    def color():
+        return m.screen.buffer[m.row()][28].fg
+
+    for group in ("Profile", "osu! ", "Graphics", "Sound", "Frames and input", "Extras"):
+        m.go(group)
+        line = m.screen.buffer[m.row()]
+        assert BLUE not in {line[x].fg for x in range(100)}, m.line()
+    m.open("Frames and input", "Click delay")
+    assert color() == "default"
+    m.press("right")
+    assert color() == BLUE
+    m.press("left")
+    assert color() == "default"
+    m.go("Frame pacing", "up")
+    m.press("enter")
+    assert "off" in m.line() and color() == BLUE, "a default which is turned off"
+    m.press("esc")
+    assert "no frame pacing" in m.line() and color() == BLUE, m.line()
 
 
 def list_of_choices():
@@ -486,7 +510,8 @@ def what_is_left_to_build():
 TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
-    no_gray_values_extras, no_gray_summaries, list_of_choices, sources, undo,
+    no_gray_values_extras, no_gray_summaries,
+    blue_differs_from_a_new_profile, list_of_choices, sources, undo,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,

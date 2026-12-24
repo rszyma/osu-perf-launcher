@@ -450,6 +450,46 @@ lock() {
   fi
 }
 
+# The values of a new profile.
+declare -A DEFAULT=()
+set_defaults() {
+  local id
+  for id in "${IDS[@]}"; do
+    case "$id" in
+      osu)
+        DEFAULT[$id]="${OSU_PERF_LAUNCHER_DEFAULT_OSU:-path}"
+        check osu "${DEFAULT[$id]}" || die "OSU_PERF_LAUNCHER_DEFAULT_OSU=${DEFAULT[$id]} is not path, release or source"
+        ;;
+      osu_src | fw_src) DEFAULT[$id]=locked ;;
+      mesa) DEFAULT[$id]=off ;;
+      mesa_trim | mesa_scanout) DEFAULT[$id]=1 ;;
+      # Wayland in a Wayland session, also for the release, whose SDL would pick X11 on some
+      # Wayland desktops.
+      video) if [ -n "${WAYLAND_DISPLAY:-}" ]; then DEFAULT[$id]=wayland; else DEFAULT[$id]=x11; fi ;;
+      device) DEFAULT[$id]=skip ;;
+      # Unset, the patched osu-framework turns it on.
+      pacing) if have_terminal; then DEFAULT[$id]=1; else DEFAULT[$id]=""; fi ;;
+      # It writes about 100 MB per hour at 180 Hz.
+      framelog) DEFAULT[$id]=0 ;;
+      # Its default config can pin osu to a few cores (pin_cores).
+      gamemode) DEFAULT[$id]=0 ;;
+      # Most cards need at least 2.
+      periods) DEFAULT[$id]=2 ;;
+      # Not unset: osu-framework's own default draws as many as the frame limiter allows.
+      slots) DEFAULT[$id]=1 ;;
+      # What stable has on average at its default frame limit on a 60 Hz display (480 fps).
+      keydelay) DEFAULT[$id]=1 ;;
+      # Compositors without the protocol ignore it: the pacer then works as with it off.
+      deadline) DEFAULT[$id]=1 ;;
+      fresh) DEFAULT[$id]=1 ;;
+      prefix) DEFAULT[$id]=none ;;
+      volume) DEFAULT[$id]=desktop ;;
+      cardprofile) DEFAULT[$id]=current ;;
+      *) DEFAULT[$id]="unset" ;;
+    esac
+  done
+}
+
 # Reads the variables and the remembered picks. With a terminal, settings
 # without either get the value which their menu starts on; without one, they
 # stay unset, and a missing audio device is an error, so that the launcher never
@@ -491,44 +531,12 @@ load() {
     fi
   done
 
+  set_defaults
   for id in "${IDS[@]}"; do
     [ "${ORIGIN[$id]}" = default ] || continue
-    case "$id" in
-      osu)
-        VAL[$id]="${OSU_PERF_LAUNCHER_DEFAULT_OSU:-path}"
-        check osu "${VAL[$id]}" || die "OSU_PERF_LAUNCHER_DEFAULT_OSU=${VAL[$id]} is not path, release or source"
-        ;;
-      osu_src | fw_src) VAL[$id]=locked ;;
-      mesa) VAL[$id]=off ;;
-      mesa_trim | mesa_scanout) VAL[$id]=1 ;;
-      # Wayland in a Wayland session, also for the release, whose SDL would pick X11 on some
-      # Wayland desktops.
-      video) if [ -n "${WAYLAND_DISPLAY:-}" ]; then VAL[$id]=wayland; else VAL[$id]=x11; fi ;;
-      device)
-        have_terminal ||
-          die "no remembered audio device: start osu-perf once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
-        VAL[$id]=skip
-        ;;
-      # Unset, the patched osu-framework turns it on.
-      pacing) if have_terminal; then VAL[$id]=1; else VAL[$id]=""; fi ;;
-      # It writes about 100 MB per hour at 180 Hz.
-      framelog) VAL[$id]=0 ;;
-      # Its default config can pin osu to a few cores (pin_cores).
-      gamemode) VAL[$id]=0 ;;
-      # Most cards need at least 2.
-      periods) VAL[$id]=2 ;;
-      # Not unset: osu-framework's own default draws as many as the frame limiter allows.
-      slots) VAL[$id]=1 ;;
-      # What stable has on average at its default frame limit on a 60 Hz display (480 fps).
-      keydelay) VAL[$id]=1 ;;
-      # Compositors without the protocol ignore it: the pacer then works as with it off.
-      deadline) VAL[$id]=1 ;;
-      fresh) VAL[$id]=1 ;;
-      prefix) VAL[$id]=none ;;
-      volume) VAL[$id]=desktop ;;
-      cardprofile) VAL[$id]=current ;;
-      *) VAL[$id]="unset" ;;
-    esac
+    [ "$id" != device ] || have_terminal ||
+      die "no remembered audio device: start osu-perf once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
+    VAL[$id]="${DEFAULT[$id]}"
   done
 
   # Earlier versions kept a buffer size in frames: it becomes whole periods.
@@ -1039,16 +1047,10 @@ read_key() {
 # For explanations in the rows of a menu.
 GRAY=$'\e[38;5;247m'
 
-# value_color ID V: green for what is on, blue for other picks. What is off or has its usual value
-# has the color of the text. Not gray: that is for what is not used.
+# value_color ID V: blue for what differs from a new profile. The default has the color of the text.
+# Not gray: that is for what is not used.
 value_color() {
-  case "$1:$2" in
-    mesa:on | pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) printf '\e[38;5;114m' ;;
-    *:none | *:off | keydelay:0 | pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0 | \
-      *:unset | device:skip | cardprofile:current | volume:desktop | *_src:locked | \
-      video:wayland | slots:1 | periods:2) printf '\e[0m' ;;
-    *) printf '\e[38;5;117m' ;;
-  esac
+  if [ "$2" = "${DEFAULT[$1]}" ]; then printf '\e[0m'; else printf '\e[38;5;117m'; fi
 }
 
 MENU_LINES=0
@@ -1596,8 +1598,10 @@ summary() {
       if ! visible update; then
         item "$GRAY" "${ unused_because update; }"
       else
-        if ! visible pacing || [ "${VAL[pacing]}" = 0 ]; then
+        if ! visible pacing; then
           item $'\e[0m' "no frame pacing"
+        elif [ "${VAL[pacing]}" = 0 ]; then
+          picked pacing "no frame pacing"
         else
           picked pacing "frame pacing"
           [ "${VAL[slots]}" = 1 ] || picked slots "${VAL[slots]} frames per refresh"
@@ -1723,7 +1727,7 @@ main_menu() {
     )
     args+=("${ printf "%-25s " Launch;}$LAUNCH_TEXT" launch "Launch with live view" launch_live Doctor doctor "" section)
     # The heading of the settings: they are the ones of the profile.
-    line="${ printf "%-25s " Profile;}"$'\e[38;5;117m'"$PROFILE"$'\e[0m'
+    line="${ printf "%-25s " Profile;}$PROFILE"
     [ "$changed" = 0 ] || line+="  "$'\e[33m●\e[0m'"$GRAY changed since last launch"$'\e[0m'
     [ "$changed" = 0 ] || MENU_ABOUT[profile]+=" u undoes all changes."
     args+=("$line" profile)
