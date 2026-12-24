@@ -248,7 +248,7 @@ Advantages:
 - More even frames (on average); a simple test to tell the difference, is to circle the cursor very fast and check for any uneven spaces between cursor appearances.
 
 Caveats:
-- Works only on Wayland with OpenGL and without VSync; other setups (e.g. X11 or Vulkan) draw as if it were off.
+- Works only on Wayland with OpenGL and without in-game VSync; other setups (e.g. X11 or Vulkan) draw as if it were off.
 - Requires patched osu, so no pp or multiplayer.
 - A frame can be late when the system wakes osu late for it: mostly when the CPU is busy, or with kernel preemption other than full.
   Then a slightly older frame shows instead (a whole refresh older with 1 frame per refresh). \`osu-perf doctor\` checks the settings for this.
@@ -676,7 +676,7 @@ warning() {
       # osu-framework paces only with OpenGL and without vertical sync.
       case "$OSU_RENDERER" in
         Vulkan | Deferred_Vulkan) warn "doesn't work with Vulkan" ;;
-        *) [[ $OSU_FRAME_SYNC != VSync* ]] || warn "doesn't work with VSync" ;;
+        *) [[ $OSU_FRAME_SYNC != VSync* ]] || warn "doesn't work with in-game VSync" ;;
       esac
       ;;
   esac

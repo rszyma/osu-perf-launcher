@@ -306,8 +306,8 @@ def settings_of_osu_which_turn_off_the_pacing():
         ("Renderer = OpenGL\nFrameSync = Unlimited\n", {}, "", ""),
         ("VolumeUniversal = 1\nRenderer = Deferred_Vulkan\n", {}, "Vulkan", "Pick Automatic or OpenGL in osu!"),
         ("Renderer = Vulkan\n", {"OSU_GRAPHICS_RENDERER": "gl"}, "", ""),
-        ("FrameSync = VSync", {}, "VSync", "Pick another frame limiter in osu!"),
-        ("FrameSync = VSyncVRR\r\n", {}, "VSync", "Pick another frame limiter in osu!"),
+        ("FrameSync = VSync", {}, "in-game VSync", "Pick another frame limiter in osu!"),
+        ("FrameSync = VSyncVRR\r\n", {}, "in-game VSync", "Pick another frame limiter in osu!"),
     ):
         m = Launcher(ini=ini, env=env)
         m.go("Frames and input")
