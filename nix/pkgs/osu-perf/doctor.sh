@@ -15,6 +15,7 @@
 # With --watch it traces the compositor's page flips with bpftrace (as root) until Ctrl-C:
 # flips that missed their refresh, took more than US microseconds in the kernel (default 500),
 # did a FULL update or moved buffers, or came after new client buffers. --all prints every flip.
+# Each display counts apart.
 #
 # With --watch-sound it traces the sound card and the thread of osu which feeds it, also as root,
 # and says why the sound cut out.
@@ -59,6 +60,21 @@ case "${1:-}" in
       amdgpu=1
       prog+=$'\n'"$(cat "$WATCH_AMDGPU_BT")"
     fi
+    # The names of the displays, such as DP-1, by card and CRTC index.
+    names=""
+    for card in /sys/class/drm/card*; do
+      card="${card##*/card}"
+      [[ $card =~ ^[0-9]+$ ]] || continue
+      names+="$(awk -v card="$card" '
+        { value = $0; sub(/^[^:=]*[:=] ?/, "", value); connector = /^\t/ ? connector : "" }
+        /^crtc\[/ { crtcs[value] = count++ }
+        /^connector\[/ { connector = value }
+        /^\tcrtc=/ && connector != "" && value in crtcs {
+          printf "\t@name[(int64)%d] = \"%s\";\n", card * 64 + crtcs[value], connector
+        }' "/sys/kernel/debug/dri/$card/state" 2>/dev/null || true)"$'\n'
+    done
+    # The type of an empty map would be unknown.
+    prog+=$'\nBEGIN\n{\n\t@name[(int64)-1] = "";\n'"$names}"
     exec bpftrace --no-warnings -B line -e "$prog" "$((slow_us * 1000))" "$all" "$amdgpu"
     ;;
   --watch-sound)
