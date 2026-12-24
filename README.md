@@ -7,6 +7,12 @@ It can also build osu! with experimental latency patches.
 nix run github:rszyma/osu-perf-launcher
 ```
 
+![The menu of the launcher, with the settings and Launch](images/launcher.png)
+
+![The settings for frames and input, each with a short explanation](images/settings.png)
+
+![The settings for sound, with the sound card, the volume and the buffer](images/sound.png)
+
 This project is not affiliated with osu! or ppy.
 
 ## Goals
@@ -229,6 +235,14 @@ Without an installation, put the arguments after `--`:
 nix run github:rszyma/osu-perf-launcher -- doctor
 ```
 
+![The doctor, with its checks of the system and of osu!](images/doctor.png)
+
 `Launch with live view` in the menu starts osu! together with the live view.
 It keeps a recording of the last session, which you can open again or send to somebody who helps you.
 The live view needs niri with patches that report the times of its frames.
+
+![The live view after a session, with the latency, the late frames and their causes](images/live.png)
+
+It can also show a single frame, and which step made it late:
+
+![One late frame, with the time of each step](images/frame.png)
