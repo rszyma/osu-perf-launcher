@@ -1,0 +1,86 @@
+# osu-perf
+
+A launcher for osu!lazer on Linux, with tools that find the cause of stutter and delay.
+It can also build osu! with experimental latency patches.
+
+This project is not affiliated with osu! or ppy.
+
+## Goals
+
+1. **Help people diagnose their osu! problems**, such as stutter, input delay, late hit sounds, and crackles.
+   The doctor checks the settings of the system.
+   The live view shows each late frame and its probable cause while you play.
+2. **Show how low the latency of osu! can be**, and that low latency does not need a high frame rate.
+   We hope that these improvements go upstream one day.
+
+This project does not want to compete with the official osu!.
+The patched build is an experiment, and it does not submit scores.
+The launcher can also run the official release or your installed osu!.
+
+## Smooth and fast at a low frame rate
+
+Usually, low latency needs very many frames per second, most of which nobody sees.
+Frame pacing does this in a different way:
+
+- osu! draws one frame for each refresh of the display, as late as is safe.
+- The compositor also waits, and shows the frame just before the refresh.
+- The compositor tells osu! its deadline, so osu! does not have to guess.
+
+So the game can be smooth and have low latency at a low frame rate and on a display with a low refresh rate.
+This experiment shows that it is possible, and you can try it today.
+
+An example from 12 minutes of play on a laptop, on AC power, with the patched osu! and a patched niri (2026-12-24):
+
+| | |
+|---|---|
+| Display | 45 Hz, one refresh is 22.2 ms |
+| Frame rate | 45 frames per second |
+| Typical time from the game update to the screen | 5.3 ms |
+| Repeated frames | 26 in 33,002 refreshes |
+
+This time does not include the keyboard, the mouse, and the response time of the display.
+
+## Why this is not in osu!
+
+Small fixes from the patches can go upstream on their own.
+We do not expect that osu! accepts the frame pacer from this project: it works only on Linux with Wayland.
+A solution for all platforms needs these steps first:
+
+1. Wayland gets a standard protocol with which a compositor tells its deadline.
+   This project uses an experimental one.
+2. SDL, the library which osu! uses for windows and input, supports it, together with the equivalents on other platforms.
+3. osu! updates SDL, and gets frame pacing that works on all platforms.
+
+Until then, this project is a way to try the result and to measure it.
+
+## Run
+
+You need Linux and Nix with flakes:
+
+```console
+nix run github:rszyma/osu-perf-launcher
+```
+
+The menu has a page for each group of settings, and each choice has an explanation.
+
+Frame pacing needs Wayland.
+It works best with a compositor that reports its deadline, which so far is only a patched niri.
+With other compositors, osu! finds the deadline from late frames.
+
+## Find a problem
+
+| Command | Does |
+|---|---|
+| `osu-perf doctor` | checks the settings of the system and a running osu! |
+| `osu-perf doctor --live` | shows the latency, the late frames, and their causes while you play |
+| `osu-perf doctor --watch` | traces the kernel to find why the display was late (needs root) |
+| `osu-perf doctor --watch-sound` | traces the sound card to find why the sound cut out (needs root) |
+
+Without an installation, put the arguments after `--`:
+
+```console
+nix run github:rszyma/osu-perf-launcher -- doctor
+```
+
+`Launch with live view` in the menu starts osu! together with the live view.
+The live view needs niri with patches that report the times of its frames.
