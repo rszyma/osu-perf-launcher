@@ -735,8 +735,6 @@ describe() {
   case "$id:$v" in
     osu:source)
       echo "osu! and osu-framework with the latency patches, built on this computer from the two sources below. That takes 1-2 minutes after a change."
-      echo
-      echo "Logging in works."
       ;;
     osu:release)
       echo "ppy's official build of the newest release, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub"). Scores are submitted."
