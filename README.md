@@ -45,6 +45,25 @@ So the typical delay is about a quarter of one refresh.
 
 This time does not include the keyboard, the mouse, and the response time of the display.
 
+## The main caveat: stutter
+
+Frame pacing depends more on a well configured system than a very high frame rate does.
+Each frame starts as late as is safe, so it has little spare time, and there is no other new frame to show in its place.
+If something holds osu! up for a millisecond or two, the frame can miss its refresh, and you can see a stutter.
+The pacer starts earlier after late frames, but it cannot repair a badly configured system.
+
+Typical reasons are:
+
+- the CPU or the GPU runs at a low clock, to save power or because it is hot
+- timers wake osu! too late
+- the scheduler lets another program run first, or a tool limits osu! to a few CPU cores
+
+This is why the doctor is a part of this project.
+It has more than 20 checks for such problems, and says how to fix what it finds.
+During play, the live view records each late frame, says which part was slow, such as the CPU, the GPU, or the compositor,
+and suggests what is wrong.
+It cannot explain every stutter: some stay "unknown", and then the kernel traces below can help.
+
 ## Why this is not in osu!
 
 Small fixes from the patches can go upstream on their own.
@@ -88,4 +107,5 @@ nix run github:rszyma/osu-perf-launcher -- doctor
 ```
 
 `Launch with live view` in the menu starts osu! together with the live view.
+It keeps a recording of the last session, which you can open again or send to somebody who helps you.
 The live view needs niri with patches that report the times of its frames.
