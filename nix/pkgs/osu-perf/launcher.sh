@@ -248,7 +248,7 @@ Advantages:
 - More even frames (on average); a simple test to tell the difference, is to circle the cursor very fast and check for any uneven spaces between cursor appearances.
 
 Caveats:
-- Works only on Wayland with OpenGL; other setups (e.g. X11 or Vulkan) draw as if it were off.
+- Works only on Wayland with OpenGL and without VSync; other setups (e.g. X11 or Vulkan) draw as if it were off.
 - Requires patched osu, so no pp or multiplayer.
 - A frame can be late when the system wakes osu late for it: mostly when the CPU is busy, or with kernel preemption other than full.
   Then a slightly older frame shows instead (a whole refresh older with 1 frame per refresh). \`osu-perf doctor\` checks the settings for this.
@@ -672,7 +672,30 @@ warning() {
       [ "$plays" != 1 ] || warn "the card does not support this sample rate (it supports ${ card_rates_text; })"
       ;;
     deadline:1) deadline_support_text ;;
+    pacing:1)
+      # osu-framework paces only with OpenGL and without vertical sync.
+      case "$OSU_RENDERER" in
+        Vulkan | Deferred_Vulkan) warn "off in osu!: the renderer is Vulkan" ;;
+        *) [[ $OSU_FRAME_SYNC != VSync* ]] || warn "off in osu!: the frame limiter is VSync" ;;
+      esac
+      ;;
   esac
+}
+
+# Reads the settings of osu! which turn off the frame pacing.
+OSU_RENDERER="" OSU_FRAME_SYNC=""
+read_osu_settings() {
+  local key value
+  OSU_RENDERER="" OSU_FRAME_SYNC=""
+  [ -r "$FRAMEWORK_INI" ] || return 0
+  while IFS=$' \t\r=' read -r key value || [ -n "$key" ]; do
+    case "$key" in
+      Renderer) OSU_RENDERER="$value" ;;
+      FrameSync) OSU_FRAME_SYNC="$value" ;;
+    esac
+  done <"$FRAMEWORK_INI"
+  # These variables win over the setting.
+  [ -z "${OSU_GRAPHICS_RENDERER:-}${OSU_GRAPHICS_SURFACE:-}" ] || OSU_RENDERER=""
 }
 
 # fact ID V: a few words about the choice V, next to it in the list. Empty if its name says it all.
@@ -1706,9 +1729,18 @@ page_rows() {
     fi
     line="$title $value"
     problem="${ row_warning "$id"; }"
-    if [ "$id" = osu ]; then
+    if [ "$id" = osu ] || [ "$id" = pacing ]; then
       # Short enough for the row.
-      line+="${problem:+  $problem}" problem=""
+      line+="${problem:+  $problem}"
+      if [ "$id" = pacing ] && [ -n "$problem" ]; then
+        problem="To use it, pick another one in osu!: Settings > Graphics > "
+        case "$OSU_RENDERER" in
+          *Vulkan) problem+="Renderer (Automatic or OpenGL), then restart osu!." ;;
+          *) problem+="Frame limiter." ;;
+        esac
+      else
+        problem=""
+      fi
     elif [[ $problem == *⚠* ]]; then
       line+="  "$'\e[33m⚠\e[0m'
     fi
@@ -1733,6 +1765,7 @@ main_menu() {
   TTY_STATE="$(stty -g)"
   stty -ixon
   check_compositor_deadline
+  read_osu_settings
   while :; do
     check_build
     # Another setting can make the one with the open list unused.
@@ -1782,7 +1815,7 @@ main_menu() {
         problem=""
       done
       MENU_ABOUT["page:$other"]="Enter shows the settings."
-      if [ "$other" = game ]; then
+      if [ "$other" = game ] || { [ -n "$problem" ] && [ "$id" = pacing ]; }; then
         line+="${problem:+  $problem}"
       elif [ -n "$problem" ]; then
         # The text is long, and shows below while the cursor is here.

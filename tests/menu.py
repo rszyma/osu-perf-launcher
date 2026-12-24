@@ -45,7 +45,7 @@ BUSY = 'echo "audio open error: Device or resource busy" >&2; exit 1'
 
 
 class Launcher:
-    def __init__(self, osu="source", rows=50, picks=None, nix="", card=RATES, env=None):
+    def __init__(self, osu="source", rows=50, picks=None, nix="", card=RATES, env=None, ini=None):
         self.rows, self.nix, self.card, self.env, self.osu = rows, nix, card, env or {}, osu
         self.home = tempfile.mkdtemp(prefix="osu-perf-test-")
         self.picks = self.home + "/.local/state/osu-perf-launcher/profiles/default/"
@@ -53,6 +53,10 @@ class Launcher:
         for name, value in (picks or {}).items():
             with open(self.picks + name, "w") as f:
                 f.write(value + "\n")
+        if ini:
+            os.makedirs(self.home + "/.local/share/osu")
+            with open(self.home + "/.local/share/osu/framework.ini", "w") as f:
+                f.write(ini)
         self.start()
 
     def script(self, name, text):
@@ -294,6 +298,25 @@ def summary_has_the_buffer_of_the_card():
         line = m.line()
         assert re.search(rf"Sound +{text}( +⚠.*)?$", line), line
         assert m.screen.buffer[m.row()][line.index(text) + len(text) - 1].fg == color, line
+
+
+def settings_of_osu_which_turn_off_the_pacing():
+    for ini, env, text, what in (
+        ("Renderer = Automatic\nFrameSync = Limit2x\n", {}, "", ""),
+        ("Renderer = OpenGL\nFrameSync = Unlimited\n", {}, "", ""),
+        ("VolumeUniversal = 1\nRenderer = Deferred_Vulkan\n", {}, "the renderer is Vulkan", "Renderer (Automatic or OpenGL)"),
+        ("Renderer = Vulkan\n", {"OSU_GRAPHICS_RENDERER": "gl"}, "", ""),
+        ("FrameSync = VSync", {}, "the frame limiter is VSync", "Frame limiter."),
+        ("FrameSync = VSyncVRR\r\n", {}, "the frame limiter is VSync", "Frame limiter."),
+    ):
+        m = Launcher(ini=ini, env=env)
+        m.go("Frames and input")
+        assert ("⚠ off in osu!: " + text in m.line()) if text else "off in osu!" not in m.text(), (ini, m.line())
+        m.open("Frames and input", "Frame pacing")
+        assert m.line().rstrip().endswith("on  ⚠ off in osu!: " + text if text else "on"), (ini, m.line())
+        assert what in " ".join(m.text().split()), ini
+        m.press("enter")
+        assert "off in osu!" not in m.text(), "it is off here too"
 
 
 def choices_which_ask_have_a_dot():
@@ -619,6 +642,7 @@ TESTS = [
     no_gray_values_extras, no_gray_summaries,
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,
     summary_names_the_mesa_fixes_which_are_off, summary_has_the_buffer_of_the_card,
+    settings_of_osu_which_turn_off_the_pacing,
     sources, undo,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
