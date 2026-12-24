@@ -889,15 +889,14 @@ PROFILE_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$'
 # The directory of the picks of the profile in use.
 settings_dir() { echo "$PROFILES/$PROFILE"; }
 
-# The profiles, the last used first (by the time of their .last-used file).
+# The profiles, by name.
 list_profiles() {
-  local d used
+  local d
   for d in "$PROFILES"/*/; do
     [ -d "$d" ] || continue
     d="${d%/}"
-    used="$(stat -c %Y "$d/.last-used" 2>/dev/null)" || used=0
-    echo "$used ${d##*/}"
-  done | sort -k1,1nr -k2,2 | cut -d " " -f 2-
+    echo "${d##*/}"
+  done
 }
 
 # Picks PROFILE: the --profile one, else the one launched last, else
@@ -947,32 +946,17 @@ has_changes() {
 delete_profile() {
   local dir="$PROFILES/$1" id
   for id in "${IDS[@]}"; do rm -f "$dir/${FILE[$id]}"; done
-  rm -f "$dir/.last-used"
+  rm -f "$dir/.last-used" # of earlier versions
   rmdir "$dir" 2>/dev/null || {
-    PROFILE_MSG="${ tilde "$dir"; } has other files: delete it by hand"
+    STATUS="${ tilde "$dir";} has other files: delete it by hand"
     return 1
   }
-  PROFILE_MSG="deleted the profile \"$1\""
+  STATUS="deleted the profile \"$1\""
 }
 
-# Asks for the name of a new profile -> PICKED. Fails on Esc or a bad name.
-ask_profile_name() {
-  local header="$1"
-  PICKED="$(gum input --header="$header" --placeholder="letters, digits, . _ -")" || return 1
-  if ! [[ $PICKED =~ $PROFILE_RE ]]; then
-    PROFILE_MSG="\"$PICKED\" is not a profile name: letters, digits, \".\", \"_\" and \"-\", up to 40"
-    return 1
-  elif [ -e "$PROFILES/$PICKED" ]; then
-    PROFILE_MSG="there is a profile \"$PICKED\" already"
-    return 1
-  fi
-}
-
-# Marks the profile as the last used one (the profile picker lists it first),
-# and makes the next start without --profile open it, unless --profile picked
-# it: like Firefox -P, the flag is for this start only.
+# Makes the next start without --profile open this one, unless --profile picked it: like Firefox -P,
+# the flag is for this start only.
 remember_profile() {
-  touch "$PROFILES/$PROFILE/.last-used"
   if [ -z "$PROFILE_ARG" ] || [ "$PROFILE_PICKED" = 1 ]; then
     printf "%s\n" "$PROFILE" >"$STATE/last-profile"
   fi
@@ -1048,7 +1032,7 @@ value_color() {
 }
 
 MENU_LINES=0
-MENU_DIGITS="" # whether menu returns for digits and Backspace, with the KEY
+MENU_TYPE="" # digits or name: menu returns for such keys and Backspace, with the KEY
 TTY_STATE="" # the settings of the terminal before the menu
 
 # Clears the menu on the terminal, for other output.
@@ -1067,7 +1051,7 @@ gum() {
 # A list on the terminal, like gum choose, which also tells left, right and
 # Del apart (gum has no such keys).
 # menu HINT HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (the key of the row)
-# and ACTION (enter, left, right, del, undo, or digit with MENU_DIGITS set; or refresh, when the function MENU_POLL,
+# and ACTION (enter, left, right, del, undo, or type with MENU_TYPE set; or refresh, when the function MENU_POLL,
 # called while no key is pressed, succeeds). The cursor starts on the row with
 # key AT; rows with the key "section" are headings. Fails on Esc and Ctrl+Q, with
 # ACTION esc or quit.
@@ -1193,16 +1177,17 @@ menu() {
       fi
       read_key 0.2
     done
+    case "$MENU_TYPE:$KEY" in
+      digits:[0-9] | name:[A-Za-z0-9._-] | [dn]*:$'\x7f' | [dn]*:$'\b')
+        PICKED="${keys[cur]}" ACTION="type"
+        return 0
+        ;;
+    esac
     case "$KEY" in
       up | k) cur=$(((cur - 1 + n) % n)) step=-1 ;;
       down | j) cur=$(((cur + 1) % n)) step=1 ;;
       home | pgup) cur=0 step=1 ;;
       end | pgdn) cur=$((n - 1)) step=-1 ;;
-      [0-9] | $'\x7f' | $'\b')
-        [ -n "$MENU_DIGITS" ] || continue
-        PICKED="${keys[cur]}" ACTION=digit
-        return 0
-        ;;
       enter | left | right | del | h | l | esc | quit | u)
         case "$KEY" in h) KEY=left ;; l) KEY=right ;; u) KEY=undo ;; esac
         PICKED="${keys[cur]}" ACTION="$KEY"
@@ -1213,62 +1198,85 @@ menu() {
   done
 }
 
-# The profile picker: Enter switches to a profile or makes a new one, Del
-# deletes one, Esc goes back.
-profile_menu() {
-  local names=() args=() at="" header name copy
-  PROFILE_MSG=""
-  while :; do
-    mapfile -t names < <(list_profiles)
-    args=()
-    for name in "${names[@]}"; do
-      if [ "$name" = "$PROFILE" ]; then args+=("$name  (in use)" "$name"); else args+=("$name" "$name"); fi
-    done
-    args+=("+ new profile, with the defaults" "<new>")
-    args+=("+ new profile, a copy of \"$PROFILE\" as shown" "<copy>")
-    header="Profiles: each keeps its own picks."
-    [ -z "$PROFILE_MSG" ] || header+=$'\n\e[33m'"$PROFILE_MSG"$'\e[0m'
-    PROFILE_MSG=""
-    menu "↑↓ move • enter switch • del delete • esc back" "$header" "$at" "${args[@]}" || return 0
-    name="$PICKED" at="$PICKED"
-    case "$ACTION:$name" in
-      del:"<"*) ;;
-      del:"$PROFILE") PROFILE_MSG="the profile in use stays: switch to another one to delete it" ;;
-      del:*)
-        if gum confirm "Delete the profile \"$name\" and its picks?" --default=false; then
-          delete_profile "$name" || true
-          at="$PROFILE"
-        fi
-        ;;
-      enter:"<new>" | enter:"<copy>")
-        copy="$name"
-        ask_profile_name "Name of the new profile" || continue
-        name="$PICKED"
-        mkdir -p "$PROFILES/$name"
-        if [ "$copy" = "<copy>" ]; then
-          # The picks as the screen shows them, the changed ones too.
-          PROFILE="$name" PROFILE_PICKED=1
-          remember 2>/dev/null
-          load_profile
-          remember_profile
-        else
-          switch_profile "$name" || continue
-        fi
-        STATUS="new profile \"$name\""
-        return 0
-        ;;
-      enter:"$PROFILE") return 0 ;;
-      enter:*)
-        switch_profile "$name" || continue
-        STATUS="switched to the profile \"$name\""
-        return 0
-        ;;
-    esac
-  done
-}
-
 STATUS=""
 LIVE_VIEW="" # set when the live view shows here while osu runs
+
+# The kind of the new profile whose name is being typed: <new>, <copy> or none.
+NAMING=""
+
+# Adds the profiles to the args of main_menu, below the row of the profile.
+profile_rows() {
+  local name mark pad names width
+  pad="${ printf "%24s" "";}"
+  while IFS= read -r name; do
+    mark="$GRAY○"$'\e[0m '
+    [ "$name" != "$PROFILE" ] || mark="◉ "
+    args+=("$pad$mark$name" "choice:$name")
+    MENU_ABOUT["choice:$name"]="Enter switches to it, Del deletes it."
+  done < <(list_profiles)
+  MENU_ABOUT["choice:$PROFILE"]="The profile in use."
+  # The notes stay in one column while a name is typed.
+  names=("new…" "copy…")
+  [ "$NAMING" != "<new>" ] || names[0]="$TYPED▏"
+  [ "$NAMING" != "<copy>" ] || names[1]="$TYPED▏"
+  width=12
+  for name in "${names[@]}"; do [ "${#name}" -le "$width" ] || width="${#name}"; done
+  for name in "${!names[@]}"; do names[name]+="${ printf "%*s" "$((width - ${#names[name]}))" ""; }"; done
+  args+=("$pad  ${names[0]}  ${GRAY}starts with the defaults"$'\e[0m' "choice:<new>")
+  args+=("$pad  ${names[1]}  ${GRAY}starts with the settings of \"$PROFILE\", as shown"$'\e[0m' "choice:<copy>")
+}
+
+# Enter on NAME in the list: switches to the profile, or makes a new one with the typed name.
+# Fails if the list stays open.
+pick_profile() {
+  local name="$1"
+  case "$name" in
+    "$PROFILE") return 0 ;;
+    "<"*) ;;
+    *)
+      switch_profile "$name"
+      return
+      ;;
+  esac
+  if [ "$NAMING" != "$name" ]; then
+    NAMING="$name" TYPED=""
+    return 1
+  elif ! [[ $TYPED =~ $PROFILE_RE ]]; then
+    STATUS="a name starts with a letter or a digit, then also . _ -"
+    return 1
+  elif [ -e "$PROFILES/$TYPED" ]; then
+    STATUS="there is a profile \"$TYPED\" already"
+    return 1
+  fi
+  if [ "$name" = "<new>" ]; then
+    mkdir -p "$PROFILES/$TYPED"
+    switch_profile "$TYPED" || {
+      rmdir "$PROFILES/$TYPED"
+      return 1
+    }
+  else
+    # The picks as the screen shows them, the changed ones too.
+    PROFILE="$TYPED" PROFILE_PICKED=1
+    mkdir -p "$PROFILES/$PROFILE"
+    remember
+    load_profile
+    remember_profile
+  fi
+  NAMING=""
+}
+
+# Switches to the profile before or after this one: cycle_profile left|right.
+cycle_profile() {
+  local names=() i cur=0 step=1
+  mapfile -t names < <(list_profiles)
+  if [ "${#names[@]}" -lt 2 ]; then
+    STATUS="there is only one profile: Enter makes more"
+    return
+  fi
+  [ "$1" = right ] || step=-1
+  for i in "${!names[@]}"; do [ "${names[i]}" != "$PROFILE" ] || cur="$i"; done
+  switch_profile "${names[(cur + step + ${#names[@]}) % ${#names[@]}]}" || true
+}
 
 # choose HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (a KEY).
 # Fails on Esc. The cursor starts on the item with the key AT.
@@ -1384,7 +1392,7 @@ open_choices() {
   esac
   [ -z "${RANGE[$id]:-}" ] || OPEN_KEYS+=("<typed>")
   [[ $ESTIMATED_IDS != *" $id "* ]] || estimate_choices "$id" "${OPEN_KEYS[@]}"
-  OPEN="$id" TYPED="" at="choice:${OPEN_KEYS[0]:-}"
+  OPEN="$id" TYPED="" NAMING="" at="choice:${OPEN_KEYS[0]:-}"
   for k in "${OPEN_KEYS[@]}"; do [ "$k" != "${VAL[$id]}" ] || at="choice:$k"; done
 }
 
@@ -1672,10 +1680,15 @@ main_menu() {
       [launch]="Starts osu."
       [launch_live]="Starts osu, and shows here what makes it stutter."
       [doctor]="Checks the settings of the system and a running osu."
-      [profile]="Each profile keeps its own settings. Enter switches between them, makes new ones, or deletes them."
+      [profile]="Each profile keeps its own settings. Enter lists them, to switch, or to make or delete one."
     )
-    args+=("${ printf "%-25s " Launch; }$LAUNCH_TEXT" launch "Launch with live view" launch_live Doctor doctor "" section)
-    args+=("${ printf "%-25s " Profile; }"$'\e[38;5;117m'"$PROFILE"$'\e[0m' profile)
+    args+=("${ printf "%-25s " Launch;}$LAUNCH_TEXT" launch "Launch with live view" launch_live Doctor doctor "" section)
+    # The heading of the settings: they are the ones of the profile.
+    line="${ printf "%-25s " Profile;}"$'\e[38;5;117m'"$PROFILE"$'\e[0m'
+    [ "$changed" = 0 ] || line+="  "$'\e[33m●\e[0m'"$GRAY changed since last launch"$'\e[0m'
+    args+=("$line" profile)
+    [ "$OPEN" != profile ] || profile_rows
+    args+=("" section)
     for other in "${PAGES[@]}"; do
       title="${PAGE_TITLE[$other]}" pad=$((26 - ${#title}))
       problem=""
@@ -1719,14 +1732,19 @@ main_menu() {
     # The header keeps its height, so the rows do not move: the status line is blank when there is
     # nothing to show.
     header="osu-perf"
-    [ "$changed" = 0 ] || header+=$'     \e[33m●\e[0m\e[38;5;99m changed since last launch'
     header+=$'\n'"${STATUS//$'\n'/; }"
     STATUS=""
     MENU_POLL=estimate_poll
     hint="↑↓ move • enter open"
     [ -z "$page" ] || hint="↑↓ move • ←→ change • enter open • esc close"
-    MENU_DIGITS="${OPEN:+${RANGE[${OPEN:-none}]:-}}"
-    [ -z "$OPEN" ] || hint="↑↓ move • enter pick${MENU_DIGITS:+ • 0-9 type a number} • esc close"
+    if [ -n "$NAMING" ]; then
+      MENU_TYPE=name hint="type a name • enter make it • esc cancel"
+    elif [ "$OPEN" = profile ]; then
+      hint="↑↓ move • enter pick • del delete • esc close"
+    elif [ -n "$OPEN" ]; then
+      [ -z "${RANGE[$OPEN]:-}" ] || MENU_TYPE=digits
+      hint="↑↓ move • enter pick${MENU_TYPE:+ • 0-9 type a number} • esc close"
+    fi
     [ "$changed" = 0 ] || hint+=" • u undo"
     hint+=" • ctrl+q quit"
     # Keys pressed before the first frame, such as Enter while nix still downloads the launcher,
@@ -1738,9 +1756,12 @@ main_menu() {
     menu "$hint" "$header" "$at" "${args[@]}" || {
       MENU_POLL=""
       at="$PICKED"
-      MENU_ABOUT=() MENU_DIGITS=""
+      MENU_ABOUT=() MENU_TYPE=""
       # Esc is easy to press once too often on the way back from a list.
-      if [ "$ACTION" != quit ] && [ -n "$OPEN" ]; then
+      if [ "$ACTION" != quit ] && [ -n "$NAMING" ]; then
+        at="choice:$NAMING" NAMING=""
+        continue
+      elif [ "$ACTION" != quit ] && [ -n "$OPEN" ]; then
         at="$OPEN" OPEN=""
         continue
       elif [ "$ACTION" != quit ] && [ -n "$page" ]; then
@@ -1754,7 +1775,7 @@ main_menu() {
       rm -f "$errors"
       return 1
     }
-    MENU_POLL="" MENU_ABOUT=() MENU_DIGITS=""
+    MENU_POLL="" MENU_ABOUT=() MENU_TYPE=""
     at="$PICKED"
     case "$ACTION:$PICKED" in
       enter:launch | enter:launch_live)
@@ -1773,22 +1794,44 @@ main_menu() {
         printf "\nPress Enter to go back to the launcher.\n" >&2
         read -r _ || true
         ;;
-      enter:profile) OPEN="" && profile_menu ;;
-      "enter:page:$page" | "left:page:$page") page="" OPEN="" ;;
-      enter:page:* | right:page:*) page="${PICKED#page:}" OPEN="" ;;
-      digit:*)
-        at="choice:<typed>"
-        if [[ $KEY == [0-9] ]]; then TYPED="${TYPED:0:5}$KEY"; else TYPED="${TYPED%?}"; fi
+      enter:profile)
+        NAMING=""
+        if [ "$OPEN" = profile ]; then OPEN=""; else OPEN=profile at="choice:$PROFILE"; fi
         ;;
-      enter:choice:*) if pick_choice "$OPEN" "${PICKED#choice:}"; then at="$OPEN" OPEN=""; fi ;;
-      left:choice:*) at="$OPEN" OPEN="" ;;
+      left:profile | right:profile) cycle_profile "$ACTION" ;;
+      del:"choice:$PROFILE") [ "$OPEN" != profile ] || STATUS="the profile in use stays: switch to another one to delete it" ;;
+      del:"choice:<"*) ;;
+      del:choice:*)
+        if [ "$OPEN" = profile ] && gum confirm "Delete the profile \"${PICKED#choice:}\" and its settings?" --default=false; then
+          delete_profile "${PICKED#choice:}" || true
+          at="choice:$PROFILE"
+        fi
+        ;;
+      "enter:page:$page" | "left:page:$page") page="" OPEN="" NAMING="" ;;
+      enter:page:* | right:page:*) page="${PICKED#page:}" OPEN="" NAMING="" ;;
+      type:*)
+        at="choice:${NAMING:-<typed>}"
+        if [ "${#KEY}" = 1 ] && [[ $KEY == [[:graph:]] ]]; then
+          if [ -n "$NAMING" ]; then TYPED="${TYPED:0:39}$KEY"; else TYPED="${TYPED:0:5}$KEY"; fi
+        else
+          TYPED="${TYPED%?}"
+        fi
+        ;;
+      enter:choice:*)
+        if [ "$OPEN" = profile ]; then
+          if pick_profile "${PICKED#choice:}"; then at=profile OPEN="" NAMING=""; fi
+        elif pick_choice "$OPEN" "${PICKED#choice:}"; then
+          at="$OPEN" OPEN=""
+        fi
+        ;;
+      left:choice:*) at="$OPEN" OPEN="" NAMING="" ;;
       right:choice:*) ;;
       "enter:$OPEN") OPEN="" ;;
       undo:*)
         for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
         [ "$changed" = 0 ] || STATUS="undid the changes"
         ;;
-      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:page:* | del:*) ;;
+      refresh:* | left:launch* | right:launch* | left:doctor | right:doctor | left:page:* | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.
         if ! visible "$PICKED"; then

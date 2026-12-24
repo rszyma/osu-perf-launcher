@@ -337,6 +337,56 @@ def sample_rate_of_the_card():
     assert "does not play 192000 Hz (it plays 44100-96000 Hz)" in m.text()
 
 
+def profiles():
+    m = Launcher(osu="path", picks={"display-protocol": "x11"})
+    m.go("Profile")
+    m.press("right")
+    assert "only one profile" in m.screen.display[1]
+    m.press("enter")
+    assert "◉ default" in m.line() and "Launch" in m.text(), "the list opens in the menu"
+    # Letters which are keys elsewhere are part of the name.
+    m.go("copy…")
+    m.press("enter", *"hjklu", "backspace", "2", "enter")
+    assert re.search(r"Profile +hjkl2$", m.line()) and "○" not in m.text()
+    copy = m.picks.replace("/default/", "/hjkl2/")
+    with open(copy + "display-protocol") as f:
+        assert f.read() == "x11\n"
+    m.press("enter")
+    m.go("new…")
+    m.press("enter", *"default", "enter")
+    assert 'there is a profile "default" already' in m.text() and "default▏" in m.line()
+    m.press("esc")
+    assert "new…" in m.line() and "◉ hjkl2" in m.text()
+    # Typed fast, as with a paste.
+    os.write(m.fd, b"\rzero")
+    m.wait(lambda: "zero▏" in m.line())
+    m.press("enter")
+    assert re.search(r"Profile +zero$", m.line())
+    assert re.search(r"Graphics +Wayland", m.text()), "a new one has the defaults"
+    # Left and right switch in the order of the names, and each has its own settings.
+    m.press("left")
+    assert "hjkl2" in m.line() and re.search(r"Graphics +X11", m.text())
+    m.press("right", "right")
+    assert re.search(r"Profile +default$", m.line())
+    # Changes are not dropped without a question.
+    m.open("Graphics", "Display protocol")
+    m.press("right", "esc")
+    m.go("Profile", "up")
+    assert "● changed since last launch" in m.line()
+    m.press("right", "n")
+    m.wait(lambda: "changed since last launch" in m.text())
+    assert re.search(r"Profile +default ", m.line())
+    m.press("u", "enter")
+    m.go("zero")
+    os.write(m.fd, b"\x1b[3~")
+    m.wait(lambda: "Delete the profile" in m.text())
+    m.press("y")
+    m.wait(lambda: 'deleted the profile "zero"' in m.text())
+    assert not os.path.exists(m.picks.replace("/default/", "/zero/"))
+    m.press("esc")
+    assert re.search(r"Profile +default$", m.line())
+
+
 def what_is_left_to_build():
     for nix, text in (("", "✔ ready"), (ONE_DOWNLOAD, "↓ download 271.7 MiB"), (TWO_DOWNLOADS, "↓ download 1.4 GiB")):
         m = Launcher(nix=nix)
@@ -351,7 +401,7 @@ TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
     no_gray_values_extras, no_gray_summaries, list_of_choices, left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
-    what_is_left_to_build,
+    profiles, what_is_left_to_build,
 ]  # fmt: skip
 
 
