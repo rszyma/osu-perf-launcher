@@ -176,13 +176,15 @@ With other compositors, osu! finds the deadline from late frames.
 
 This starts the patched niri with the launcher in it, so you can try the frame pacing without a change to your desktop:
 
-1. Press Ctrl+Alt+F2 and log in.
+1. Press Ctrl+Alt+F2 and log in. A console with kmscon works too.
 2. Run the command:
 
    ```console
-   nix run github:rszyma/osu-perf-launcher#with-compositor
+   nix run github:rszyma/osu-perf-launcher#tty
    ```
 
+Until you pick another osu!, the menu starts on the patched one, which has the frame pacing.
+It can log in, but it does not submit scores.
 niri stops when you close the launcher.
 Ctrl+Alt+F1 usually goes back to your desktop, on some systems another F key.
 The first start takes some minutes, because it compiles niri.
@@ -207,6 +209,9 @@ If that file has an `output`, the launcher does not change the refresh rate of a
 | Super+Enter | open a terminal, for example for `doctor --live` |
 | Super+Left, Super+Right | go to another window |
 | Super+Shift+E | quit niri |
+| Super+Shift+/ | show all keys |
+
+The menu shows these keys too.
 
 ## Find a problem
 

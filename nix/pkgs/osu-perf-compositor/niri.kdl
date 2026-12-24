@@ -1,4 +1,4 @@
-// The niri config of `with-compositor`. ~/.config/osu-perf/niri.kdl is read last and can change
+// The niri config of the flake output `tty`. ~/.config/osu-perf/niri.kdl is read last and can change
 // everything here.
 
 input {

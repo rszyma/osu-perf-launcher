@@ -2,6 +2,8 @@
 # Starts niri on this text console with the launcher in it, and quits niri after the launcher.
 
 window=0
+release_screen=()
+exec 3>&1
 case "${1:-}" in
   -h | --help)
     echo "Usage: osu-perf-with-compositor [--window] [OSU-PERF ARGS...]"
@@ -27,8 +29,15 @@ if [ "$window" = 0 ]; then
       "Press Ctrl+Alt+F2, log in, and run it there. Ctrl+Alt+F1 (or F7) goes back to the desktop." \
       "To only look at it in a window, add --window."
   fi
-  [[ "$(tty)" =~ ^/dev/tty[0-9]+$ ]] ||
-    die "this must run on a text console, not over SSH. Press Ctrl+Alt+F2 and log in there."
+  if [[ ! "$(tty)" =~ ^/dev/tty[0-9]+$ ]]; then
+    # kmscon draws the console itself. Its script makes it release the screen for a program.
+    if [ -n "${KMS_START_SCRIPT:-}" ] && command -v "$KMS_START_SCRIPT" >/dev/null; then
+      release_screen=("$KMS_START_SCRIPT")
+      exec 3>/dev/tty
+    else
+      die "this must run on a text console, not over SSH or in tmux. Press Ctrl+Alt+F2 and log in there."
+    fi
+  fi
 fi
 [ -e /run/opengl-driver ] ||
   die "there is no graphics driver in /run/opengl-driver." \
@@ -48,7 +57,7 @@ for package in "glibc $GLIBC" "gcc $GCC"; do
   if [ "$(printf '%s\n' "$version" "$driver" | sort -V | tail -n 1)" != "$version" ]; then
     die "the graphics driver of this system needs $name $driver, but this niri was built with $version." \
       "On NixOS, build niri with the nixpkgs of the system:" \
-      "  nix run --override-input nixpkgs nixpkgs github:rszyma/osu-perf-launcher#with-compositor"
+      "  nix run --override-input nixpkgs nixpkgs github:rszyma/osu-perf-launcher#tty"
   fi
 done
 
@@ -59,18 +68,31 @@ niri validate --config "$NIRI_KDL" 2>/dev/null || {
 
 log="${XDG_STATE_HOME:-$HOME/.local/state}/osu-perf-launcher/niri.log"
 mkdir -p "${log%/*}"
+: >"$log"
 
 # session.sh writes here why it could not show the launcher.
 OSU_PERF_PROBLEM="$(mktemp)"
-trap 'rm -f "$OSU_PERF_PROBLEM"' EXIT
+exit_code="$(mktemp)"
+trap 'rm -f "$OSU_PERF_PROBLEM" "$exit_code"' EXIT
 export OSU_PERF_PROBLEM
+# niri's Mod key is Alt in a window.
+if [ "$window" = 1 ]; then export MOD=Alt; else export MOD=Super; fi
 
 export XDG_CURRENT_DESKTOP=niri XDG_SESSION_TYPE=wayland
 # Without --session: that changes the environment of the whole login, also for a desktop that
 # runs on another console.
 echo "Starting niri. Its log: $log"
-code=0
-niri --config "$NIRI_KDL" -- "$SESSION" "$@" 2>"$log" || code=$?
+# The script of kmscon does not pass the exit code on, so it goes through a file. The script talks
+# to kmscon with escape sequences, so its output has to be the terminal.
+# shellcheck disable=SC2016
+"${release_screen[@]}" bash -c '
+  log="$1" exit_code="$2"
+  shift 2
+  niri "$@" 2>"$log"
+  echo "$?" >"$exit_code"
+' bash "$log" "$exit_code" --config "$NIRI_KDL" -- "$SESSION" "$@" >&3 3>&- || true
+code="$(cat "$exit_code")"
+code="${code:-1}"
 if [ "$code" != 0 ]; then
   tail -n 15 "$log" >&2
   die "niri stopped with an error ($code). The full log: $log"

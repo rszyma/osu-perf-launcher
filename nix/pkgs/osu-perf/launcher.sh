@@ -26,6 +26,9 @@
 #   OSU_FRAMEWORK_FRAME_LOG=FILE     (osu writes the times of its frames to it)
 #   OSU_PERF_LAUNCHER_GAMEMODE=1|0   (1: start osu with gamemoderun)
 #   OSU_PERF_LAUNCHER_PREFIX=COMMAND (e.g. mangohud; osu's command goes after it)
+# The flake output "tty" sets these:
+#   OSU_PERF_LAUNCHER_DEFAULT_OSU=path|release|source (until one is remembered)
+#   OSU_PERF_LAUNCHER_KEYS=TEXT      (the keys of the compositor, shown below the menu)
 # Without a terminal, the remembered picks are used: osu gets built with them
 # (the log goes to the state directory), and the audio device must be
 # remembered (or set) and plugged in.
@@ -494,7 +497,10 @@ load() {
   for id in "${IDS[@]}"; do
     [ "${ORIGIN[$id]}" = default ] || continue
     case "$id" in
-      osu) VAL[$id]=path ;;
+      osu)
+        VAL[$id]="${OSU_PERF_LAUNCHER_DEFAULT_OSU:-path}"
+        check osu "${VAL[$id]}" || die "OSU_PERF_LAUNCHER_DEFAULT_OSU=${VAL[$id]} is not path, release or source"
+        ;;
       osu_src | fw_src) VAL[$id]=locked ;;
       mesa) VAL[$id]=off ;;
       mesa_trim | mesa_scanout) VAL[$id]=1 ;;
@@ -1626,6 +1632,8 @@ main_menu() {
       [ -n "$page" ] || args+=($'\e[2m  Save changes\e[0m' save)
     fi
     [ -n "$page" ] || args+=("  Doctor" doctor)
+    [ -n "$page" ] || [ -z "${OSU_PERF_LAUNCHER_KEYS:-}" ] ||
+      args+=("" section "$GRAY$OSU_PERF_LAUNCHER_KEYS"$'\e[0m' section)
     if [ -s "$errors" ]; then
       STATUS="$(warn "$(head -n 1 "$errors")")"
       : >"$errors"
