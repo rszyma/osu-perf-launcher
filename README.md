@@ -75,11 +75,28 @@ Each frame starts as late as is safe, so it has little spare time, and there is 
 If something holds osu! up for a millisecond or two, the frame can miss its refresh, and you can see a stutter.
 The pacer starts earlier after late frames, but it cannot repair a badly configured system.
 
-Typical reasons are:
+### Why stutters happen
 
-- the CPU or the GPU runs at a low clock, to save power or because it is hot
-- timers wake osu! too late
-- the scheduler lets another program run first, or a tool limits osu! to a few CPU cores
+Usually, the hardware is not the reason.
+In our experience, most stutters come from software: a bug, or a default that does not fit games.
+So most of them can be fixed in software, and often there is already a setting for it, only not turned on by default.
+
+Examples that we found during this project:
+
+| Where | What went wrong | Fix |
+|---|---|---|
+| osu! | garbage collections paused all threads for about 4.5 ms | a setting of .NET, which our build uses |
+| Graphics driver (Mesa) | it freed spare buffers too soon, and each new one could cost a frame | a patch, in this project |
+| GPU driver | the GPU clocks down between frames, so each frame takes longer | a setting: the power level |
+| Compositor | it started too early, which adds latency, or too late, which drops frames | a patch and a setting in niri |
+| Linux, CPU clocks | the CPU clocks up slowly for short bursts of work | a setting: the CPU governor |
+| Linux scheduler | on a busy CPU, osu! waits for other programs | a shorter time slice, which our build asks for |
+| Linux, clock (TSC) | on 12 of 16 boots of our laptop, the kernel measured the fast clock of the CPU wrongly and used a slow one, so each look at the time took about a microsecond | kernel parameters, which depend on the computer |
+| gamemode | it can limit osu! to a few CPU cores | a setting: `pin_cores=no` |
+
+Some limits are real: a computer that is too hot, or one that is too slow for the game.
+
+### How to find the reason
 
 This is why the doctor is a part of this project.
 It has more than 20 checks, and suggests a fix for most problems that it finds:
