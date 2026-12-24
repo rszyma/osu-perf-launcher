@@ -753,7 +753,7 @@ impl Session {
                 plural(n, "time")
             ),
         };
-        let hint = "pick a larger ALSA buffer or ALSA period size in the launcher; the row \"no sound\" of the chart shows when";
+        let hint = "pick a larger ALSA buffer or ALSA period size in the launcher; if that does not help, run osu-perf doctor --watch-sound while you play, it says why";
         Some(result("Sound", sound.ran_out > 0, detail, hint))
     }
 

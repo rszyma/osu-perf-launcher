@@ -1,0 +1,134 @@
+// osu-perf doctor --watch-sound: says why the sound of osu! cut out.
+//
+// The card signals each period which it has played. BASS has a thread which waits for the signal and
+// then writes the next sound. All of BASS's threads have the name of osu!'s Audio thread.
+
+BEGIN
+{
+	printf("Tracing the sound of osu!. Each cut prints a line, and a summary follows every 10 s. Ctrl-C stops.\n\n");
+	@signal = (uint64)0;
+	@gap = (uint64)0;
+	@writer = (uint64)0;
+	@cuts = (uint64)0;
+	@stuck = (uint64)0;
+	@longest_gap = (uint64)0;
+	@longest_wait = (uint64)0;
+	@late_signals = (uint64)0;
+}
+
+// The thread which waits for the card or writes to it, and the card's stream.
+fentry:snd_pcm:snd_pcm_poll,
+fentry:snd_pcm:snd_pcm_ioctl
+/strncmp(comm, "Audio (", 7) == 0/
+{
+	$pcm = (struct snd_pcm_file *)args.file->private_data;
+	if ((uint64)$pcm->substream->stream == 0) {
+		if (@writer != tid) {
+			@writer = tid;
+			@signal = (uint64)0;
+			@on = nsecs;
+			@off = (uint64)0;
+			@woken = (uint64)0;
+			@call = (int64)-1;
+		}
+		@stream = (uint64)$pcm->substream;
+		@period_ns = (uint64)$pcm->substream->runtime->period_size * 1000000000 / $pcm->substream->runtime->rate;
+	}
+}
+
+fentry:snd_pcm:snd_pcm_period_elapsed /(uint64)args.substream == @stream/
+{
+	if (@signal != 0) {
+		$gap = nsecs - @signal;
+		@gap = $gap;
+		if ($gap > @longest_gap) {
+			@longest_gap = $gap;
+		}
+		// Each period has a signal, so in 1.5 periods one is missing or late.
+		if ($gap > @period_ns * 3 / 2) {
+			@late_signals += 1;
+		}
+	}
+	@signal = nsecs;
+}
+
+tracepoint:raw_syscalls:sys_enter /tid == @writer/ { @call = args.id; }
+tracepoint:raw_syscalls:sys_exit /tid == @writer/ { @call = (int64)-1; }
+
+tracepoint:sched:sched_switch
+{
+	if (args.prev_pid == @writer) {
+		@off = nsecs;
+		@woken = args.prev_state == 0 ? nsecs : (uint64)0;
+		@over = args.next_comm;
+	}
+	if (args.next_pid == @writer) {
+		$woken = @woken;
+		$now = nsecs;
+		// The time of another CPU can be slightly ahead.
+		if (@off != 0 && $woken >= @off && $now > $woken && $now - $woken > @longest_wait) {
+			@longest_wait = $now - $woken;
+		}
+		if (@stuck != 0) {
+			printf("          the thread ran again %d us after the cut, woken by %s\n", (nsecs - @stuck) / 1000, @waker);
+			@stuck = (uint64)0;
+		}
+		@on = nsecs;
+		@off = (uint64)0;
+		@woken = (uint64)0;
+	}
+}
+
+tracepoint:sched:sched_waking /args.pid == @writer/
+{
+	@waker = comm;
+	if (@off != 0 && @woken == 0) {
+		@woken = nsecs;
+	}
+}
+
+fentry:snd_pcm:__snd_pcm_xrun /(uint64)args.substream == @stream && @writer != 0/
+{
+	@cuts += 1;
+	printf("%s  the sound cut out: ", strftime("%H:%M:%S", nsecs));
+	// This function also runs in the signal of the card, which is then the one that came late.
+	$since = @signal == 0 ? (uint64)0 : nsecs - @signal;
+	$gap = $since < 100000 ? @gap : $since;
+	if (@off == 0) {
+		printf("the audio thread was busy for %d us", (nsecs - @on) / 1000);
+	} else if (@woken != 0) {
+		printf("the audio thread waited %d us for a CPU, which ran %s", (nsecs - @woken) / 1000, @over);
+	} else if (@call == 7 || @call == 271 || @call == 16) { // poll, ppoll, ioctl
+		printf("the audio thread waited %d us for the card", (nsecs - @off) / 1000);
+	} else if (@call == 202) { // futex
+		printf("the audio thread waited %d us for a lock", (nsecs - @off) / 1000);
+	} else {
+		printf("the audio thread slept for %d us in system call %d", (nsecs - @off) / 1000, @call);
+	}
+	printf("; the card's last signals were %d us apart, normally %d\n", $gap / 1000, @period_ns / 1000);
+	if (@off != 0) {
+		@stuck = nsecs;
+	}
+	// The sound starts again, and with it the signals.
+	@signal = (uint64)0;
+}
+
+interval:s:10
+{
+	if (@writer == 0) {
+		printf("%s  no sound of osu! seen: does it play on the card directly?\n", strftime("%H:%M:%S", nsecs));
+	} else {
+		printf("%s  %d cuts so far. In the last 10 s: %d late or missing signals of the card (longest gap %d us, normally %d), longest wait for a CPU %d us\n",
+			strftime("%H:%M:%S", nsecs), @cuts, @late_signals, @longest_gap / 1000, @period_ns / 1000, @longest_wait / 1000);
+	}
+	@longest_gap = (uint64)0;
+	@longest_wait = (uint64)0;
+	@late_signals = (uint64)0;
+}
+
+END
+{
+	clear(@signal); clear(@gap); clear(@writer); clear(@cuts); clear(@stuck); clear(@longest_gap); clear(@longest_wait);
+	clear(@late_signals); clear(@on); clear(@off); clear(@woken); clear(@waker); clear(@over); clear(@call);
+	clear(@stream); clear(@period_ns);
+}

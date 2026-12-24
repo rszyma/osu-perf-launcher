@@ -2,6 +2,7 @@
 #        osu-perf doctor [--json] [--pid PID]
 #        osu-perf doctor --live [ARGS...]  (the launcher's screen starts it together with osu)
 #        osu-perf doctor --watch [--slow US] [--all]
+#        osu-perf doctor --watch-sound
 #
 # Shows on one screen how to build osu and its latency settings, builds osu
 # with the system's nix from the flake $SELF_FLAKE (the one of the package),
@@ -45,6 +46,8 @@ case "${1:-}" in
     echo "                show the latency and stutters of a running osu while you play"
     echo "       osu-perf doctor --watch [--slow US] [--all]"
     echo "                trace page flips during play: misses, slow kernel commits and their causes"
+    echo "       osu-perf doctor --watch-sound"
+    echo "                trace the sound card during play: why the sound cut out"
     exit 0
     ;;
 esac

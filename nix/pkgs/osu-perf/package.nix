@@ -47,6 +47,7 @@ let
       LIVE=${lib.getExe live}
       WATCH_BT=${./watch.bt}
       WATCH_AMDGPU_BT=${./watch-amdgpu.bt}
+      WATCH_SOUND_BT=${./watch-sound.bt}
     ''
     + builtins.readFile ./doctor.sh;
   };

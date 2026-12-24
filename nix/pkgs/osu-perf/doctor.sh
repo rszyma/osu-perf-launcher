@@ -1,6 +1,7 @@
 # Usage: osu-perf-doctor [--json] [--pid PID]
 #        osu-perf-doctor --live [ARGS...]
 #        osu-perf-doctor --watch [--slow US] [--all]
+#        osu-perf-doctor --watch-sound
 #
 # Checks the system for settings which affect latency in osu, and a running osu
 # (the first process named "osu!", or PID) for what it got. It only reads.
@@ -14,11 +15,15 @@
 # With --watch it traces the compositor's page flips with bpftrace (as root) until Ctrl-C:
 # flips that missed their refresh, took more than US microseconds in the kernel (default 500),
 # did a FULL update or moved buffers, or came after new client buffers. --all prints every flip.
+#
+# With --watch-sound it traces the sound card and the thread of osu which feeds it, also as root,
+# and says why the sound cut out.
 
 usage() {
   echo "usage: osu-perf-doctor [--json] [--pid PID]" >&2
   echo "       osu-perf-doctor --live [ARGS...]" >&2
   echo "       osu-perf-doctor --watch [--slow US] [--all]" >&2
+  echo "       osu-perf-doctor --watch-sound" >&2
   exit 2
 }
 
@@ -55,6 +60,18 @@ case "${1:-}" in
       prog+=$'\n'"$(cat "$WATCH_AMDGPU_BT")"
     fi
     exec bpftrace --no-warnings -B line -e "$prog" "$((slow_us * 1000))" "$all" "$amdgpu"
+    ;;
+  --watch-sound)
+    [ $# = 1 ] || usage
+    if [ "$(id -u)" != 0 ]; then
+      echo "--watch-sound traces the kernel with bpftrace, which needs root: running it with sudo" >&2
+      exec sudo -- "$0" --watch-sound
+    fi
+    if [ ! -d /sys/module/snd_pcm ]; then
+      echo "no sound card: the kernel module snd_pcm is not loaded" >&2
+      exit 1
+    fi
+    exec bpftrace --no-warnings -B line "$WATCH_SOUND_BT"
     ;;
 esac
 while [ $# -gt 0 ]; do
