@@ -736,7 +736,7 @@ describe() {
     osu:source)
       echo "osu! and osu-framework with the latency patches, built on this computer from the two sources below. That takes 1-2 minutes after a change."
       echo
-      echo "Logging in works, but scores are not submitted."
+      echo "Logging in works."
       ;;
     osu:release)
       echo "ppy's official build of the newest release, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub"). Scores are submitted."
@@ -1670,7 +1670,12 @@ page_rows() {
     fi
     line="$title $value"
     problem="${ row_warning "$id"; }"
-    [[ $problem != *⚠* ]] || line+="  "$'\e[33m⚠\e[0m'
+    if [ "$id" = osu ]; then
+      # Short enough for the row.
+      line+="${problem:+  $problem}" problem=""
+    elif [[ $problem == *⚠* ]]; then
+      line+="  "$'\e[33m⚠\e[0m'
+    fi
     # First, as a small window cuts the end.
     [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || text=$'\e[33m●\e[0m '"last launch: ${ saved_label "$id"; }"$'\e[0m\n'"$text"
     MENU_ABOUT[$id]="$text${problem:+$'\n'$problem}"

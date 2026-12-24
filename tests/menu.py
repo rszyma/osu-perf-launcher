@@ -268,6 +268,8 @@ def list_of_choices():
 def only_the_picked_osu_is_explained():
     m = Launcher()
     m.open("osu! ", "│ osu  ")
+    assert re.search(r"patched +⚠ unofficial: scores are not submitted, no pp$", m.line())
+    assert m.text().count("not submitted") == 1
     names = {"patched": "with the latency patches", "lazer-tracking": "ppy's official build", "installed": "installed on this computer"}
     for name, text in names.items():
         for _ in range(3):
