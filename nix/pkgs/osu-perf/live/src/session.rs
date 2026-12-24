@@ -1445,6 +1445,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn blames_the_settings_of_the_game_not_of_now() {
+        let mut seconds = vec![Story::Good; 12];
+        seconds[6] = Story::SlowCpu;
+        let slow = "\"governor\":\"powersave\",\"energy_preference\":\"balance_power\"";
+        let fast = "\"governor\":\"performance\",\"energy_preference\":\"performance\"";
+        let recording = Simulation::default().run(&seconds);
+        assert!(recording.contains(slow));
+        let shown = |recording: &str, later: &str| {
+            let mut session = play(recording);
+            let clocks = recording
+                .lines()
+                .rfind(|line| line.contains(slow) || line.contains(fast));
+            let clocks = clocks.unwrap().replace(slow, later).replace(fast, later);
+            session.add(input::parse(&clocks).unwrap().unwrap());
+            let view = view::View {
+                session: &session,
+                selection: None,
+                zoomed: false,
+                help: false,
+                doctor: None,
+                interactive: false,
+                last_latency: None,
+                width: 200,
+                height: 100,
+            };
+            let lines = view.draw();
+            let lines: Vec<_> = lines.iter().map(|line| line.render(200, false)).collect();
+            lines.join("\n")
+        };
+        // gamemode sets the governor back when the game closes.
+        assert!(!shown(&recording.replace(slow, fast), slow).contains("clocks up slowly"));
+        assert!(shown(&recording, fast).contains("clocks up slowly"));
+    }
+
     /// The recording as an osu! writes it which tells neither late frames nor what it does.
     fn without_late_and_states(recording: &str) -> String {
         let mut old = String::new();

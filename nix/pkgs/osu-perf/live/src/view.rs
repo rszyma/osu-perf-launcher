@@ -1,6 +1,6 @@
 //! Draws the panel.
 
-use crate::input::Check;
+use crate::input::{Check, Clocks};
 use crate::session::{
     Cause, CauseSummary, DRAWS, Frame, GPU, Histogram, LateReason, NIRI, RENDERS, STEPS, Second,
     Session, Summary, UPDATES, WAITS_FOR_NIRI, WAITS_FOR_SCREEN,
@@ -902,7 +902,7 @@ impl View<'_> {
                 let text = format!("up to {slowest:.2} ms to {what} a frame, usually {usual:.2}");
                 match self.cpu_reason() {
                     Some(reason) => (format!("{text}: {reason}"), Some(self.cpu_tip())),
-                    None => (text, None),
+                    None => (text, Some(WATCH_TIP.to_owned())),
                 }
             }
             Cause::Game => (format!("no new frame in time, for up to {gap:.0} ms"), None),
@@ -982,7 +982,7 @@ impl View<'_> {
                 "it ran at {late} MHz, at {good} MHz otherwise{hot}"
             ));
         }
-        self.gpu_suspect()
+        self.gpu_suspect(self.clocks_during(Cause::Gpu))
             .map(|_| "probably its power level, auto lets it clock down".to_owned())
     }
 
@@ -995,19 +995,28 @@ impl View<'_> {
                 "it ran at {late} MHz, at {good} MHz otherwise{hot}"
             ));
         }
-        self.cpu_suspect()
+        self.cpu_suspect(self.clocks_during(Cause::Cpu))
             .map(|suspect| format!("probably {suspect}"))
     }
 
+    /// The clocks and settings when frames were late from this cause. The ones of now can differ:
+    /// gamemode sets the governor back when the game closes.
+    fn clocks_during(&self, cause: Cause) -> Option<&Clocks> {
+        let seconds = self.session.seconds.iter().rev();
+        seconds
+            .filter(|second| second.lost[cause as usize] > 0)
+            .find_map(|second| second.clocks.as_ref())
+    }
+
     /// The setting which can make the GPU slow.
-    fn gpu_suspect(&self) -> Option<&'static str> {
-        let level = self.session.latest_clocks()?.gpu_level.as_deref()?;
+    fn gpu_suspect(&self, clocks: Option<&Clocks>) -> Option<&'static str> {
+        let level = clocks?.gpu_level.as_deref()?;
         (level == "auto").then_some("the auto power level: the GPU clocks down")
     }
 
     /// The setting which can make the CPU slow.
-    fn cpu_suspect(&self) -> Option<String> {
-        let clocks = self.session.latest_clocks()?;
+    fn cpu_suspect(&self, clocks: Option<&Clocks>) -> Option<String> {
+        let clocks = clocks?;
         let governor = clocks.governor.as_deref()?;
         let driver = clocks.cpu_driver.as_deref().unwrap_or_default();
         // These drivers pick the clock by the energy preference.
@@ -1322,7 +1331,7 @@ impl View<'_> {
                 Some((now, usual)) => {
                     Some(format!("the GPU ran at {now} MHz, usually at {usual} MHz"))
                 }
-                None => self.gpu_suspect().map(|s| format!("probably {s}")),
+                None => self.gpu_suspect(clocks).map(|s| format!("probably {s}")),
             };
         }
         for step in [UPDATES, DRAWS] {
@@ -1334,7 +1343,7 @@ impl View<'_> {
                 Some((now, usual)) => {
                     Some(format!("the CPU ran at {now} MHz, usually at {usual} MHz"))
                 }
-                None => self.cpu_suspect().map(|s| format!("probably {s}")),
+                None => self.cpu_suspect(clocks).map(|s| format!("probably {s}")),
             };
         }
         let waited = steps[WAITS_FOR_NIRI];
