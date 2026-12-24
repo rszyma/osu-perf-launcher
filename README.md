@@ -3,6 +3,10 @@
 A launcher for osu!lazer on Linux, with tools that find the cause of stutter and delay.
 It can also build osu! with experimental latency patches.
 
+```console
+nix run github:rszyma/osu-perf-launcher
+```
+
 This project is not affiliated with osu! or ppy.
 
 ## Goals
@@ -162,15 +166,7 @@ The code of the experiment:
 - [osu-framework with the patches](https://github.com/rszyma/osu-framework/tree/llm-perf-patches), which has the frame pacer
 - [niri with the patches](https://github.com/rszyma/niri/tree/max-render-time%2Badaptive), which composites late and reports its deadline
 
-## Run
-
-You need Linux and Nix with flakes:
-
-```console
-nix run github:rszyma/osu-perf-launcher
-```
-
-The menu has a page for each group of settings, and each choice has an explanation.
+## Requirements
 
 Frame pacing needs Wayland.
 It works best with a compositor that reports its deadline, which so far is only a patched niri.
