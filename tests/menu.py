@@ -515,6 +515,52 @@ def profiles():
     assert re.search(r"Profile +default$", m.line())
 
 
+def rename_a_profile():
+    m = Launcher(picks={"display-protocol": "x11"})
+    folder = os.path.dirname(os.path.dirname(m.picks))
+    m.open("Graphics", "Display protocol")
+    m.press("r")
+    assert "▏" not in m.text(), "only for profiles"
+    m.press("right", "esc")
+    # The one in use, with a change which is not saved.
+    m.go("Profile", "up")
+    m.press("r")
+    assert "◉ default▏" in m.line() and "enter rename" in m.text()
+    m.press("esc")
+    assert "◉ default" in m.line() and "▏" not in m.text()
+    m.press("r", *["backspace"] * 7, *"hr", "enter")
+    assert "◉ hr" in m.line() and 'renamed the profile "default" to "hr"' in m.screen.display[1]
+    assert re.search(r"Profile +hr +● changed", m.text()) and re.search(r"Graphics ● +Wayland", m.text())
+    assert os.listdir(folder) == ["hr"]
+    with open(folder + "/hr/display-protocol") as f:
+        assert f.read() == "x11\n"
+    # Another one: the one in use stays.
+    m.go("copy…")
+    m.press("enter", *"two", "enter", "enter")
+    m.go("○ hr", "up")
+    m.press("r", "backspace", "backspace", *"two", "enter")
+    assert 'there is a profile "two" already' in m.text() and "two▏" in m.line()
+    m.press(*["backspace"] * 3, "enter")
+    assert "a name starts with" in m.text()
+    m.press(*"one", "enter")
+    assert "○ one" in m.line() and re.search(r"Profile +two$", m.text(), re.M)
+    assert sorted(os.listdir(folder)) == ["one", "two"]
+    # The profile of the last launch, while another one is in use.
+    last = os.path.dirname(folder) + "/last-profile"
+    with open(last, "w") as f:
+        f.write("one\n")
+    m.press("r", "backspace", "backspace", "backspace", *"only", "enter")
+    with open(last) as f:
+        assert f.read() == "only\n"
+    m.press("r", *["backspace"] * 4, *"one", "enter")
+    # The same name changes nothing, and new… has no name yet.
+    m.press("r", "enter")
+    assert "○ one" in m.line() and "renamed" not in m.text()
+    m.go("new…")
+    m.press("r")
+    assert "▏" not in m.text()
+
+
 def what_is_left_to_build():
     for nix, text in (("", "✔ ready"), (ONE_DOWNLOAD, "↓ download 271.7 MiB"), (TWO_DOWNLOADS, "↓ download 1.4 GiB")):
         m = Launcher(nix=nix)
@@ -533,7 +579,7 @@ TESTS = [
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
-    profiles, what_is_left_to_build,
+    profiles, rename_a_profile, what_is_left_to_build,
 ]  # fmt: skip
 
 

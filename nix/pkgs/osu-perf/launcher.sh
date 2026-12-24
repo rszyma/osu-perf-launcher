@@ -1075,7 +1075,7 @@ gum() {
 # A list on the terminal, like gum choose, which also tells left, right and
 # Del apart (gum has no such keys).
 # menu HINT HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (the key of the row)
-# and ACTION (enter, left, right, del, undo, or type with MENU_TYPE set; or refresh, when the function MENU_POLL,
+# and ACTION (enter, left, right, del, undo, rename, or type with MENU_TYPE set; or refresh, when the function MENU_POLL,
 # called while no key is pressed, succeeds). The cursor starts on the row with
 # key AT; rows with the key "section" are headings. Fails on Esc and Ctrl+Q, with
 # ACTION esc or quit.
@@ -1212,8 +1212,8 @@ menu() {
       down | j) cur=$(((cur + 1) % n)) step=1 ;;
       home | pgup) cur=0 step=1 ;;
       end | pgdn) cur=$((n - 1)) step=-1 ;;
-      enter | left | right | del | h | l | esc | quit | u)
-        case "$KEY" in h) KEY=left ;; l) KEY=right ;; u) KEY=undo ;; esac
+      enter | left | right | del | h | l | esc | quit | u | r)
+        case "$KEY" in h) KEY=left ;; l) KEY=right ;; u) KEY=undo ;; r) KEY=rename ;; esac
         PICKED="${keys[cur]}" ACTION="$KEY"
         [ "$KEY" != esc ] && [ "$KEY" != quit ] || return 1
         return 0
@@ -1225,7 +1225,7 @@ menu() {
 STATUS=""
 LIVE_VIEW="" # set when the live view shows here while osu runs
 
-# The kind of the new profile whose name is being typed: <new>, <copy> or none.
+# What the typed name is for: <new>, <copy>, a profile to rename, or nothing.
 NAMING=""
 
 # Adds the profiles to the args of main_menu, below the row of the profile.
@@ -1235,10 +1235,14 @@ profile_rows() {
   while IFS= read -r name; do
     mark="$GRAY○"$'\e[0m '
     [ "$name" != "$PROFILE" ] || mark="◉ "
-    args+=("$pad$mark$name" "choice:$name")
-    MENU_ABOUT["choice:$name"]="Enter switches to it, Del deletes it."
+    if [ "$NAMING" = "$name" ]; then
+      args+=("$pad$mark$TYPED▏" "choice:$name")
+    else
+      args+=("$pad$mark$name" "choice:$name")
+    fi
+    MENU_ABOUT["choice:$name"]="Enter switches to it, r renames it, Del deletes it."
   done < <(list_profiles)
-  MENU_ABOUT["choice:$PROFILE"]="The profile in use."
+  MENU_ABOUT["choice:$PROFILE"]="The profile in use. r renames it."
   # The notes stay in one column while a name is typed.
   names=("new…" "copy…")
   [ "$NAMING" != "<new>" ] || names[0]="$TYPED▏"
@@ -1255,8 +1259,8 @@ profile_rows() {
 pick_profile() {
   local name="$1"
   case "$name" in
+    "$NAMING" | "<"*) ;;
     "$PROFILE") return 0 ;;
-    "<"*) ;;
     *)
       switch_profile "$name"
       return
@@ -1264,6 +1268,9 @@ pick_profile() {
   esac
   if [ "$NAMING" != "$name" ]; then
     NAMING="$name" TYPED=""
+    return 1
+  elif [ "$TYPED" = "$name" ]; then
+    NAMING=""
     return 1
   elif ! [[ $TYPED =~ $PROFILE_RE ]]; then
     STATUS="a name starts with a letter or a digit, then also . _ -"
@@ -1278,6 +1285,24 @@ pick_profile() {
       rmdir "$PROFILES/$TYPED"
       return 1
     }
+  elif [ "$name" != "<copy>" ]; then
+    mv -T -- "$PROFILES/$name" "$PROFILES/$TYPED" || {
+      STATUS="can not rename the profile \"$name\""
+      return 1
+    }
+    # The next start uses the profile of the last launch, which can be another one with --profile.
+    if [ "$(cat "$STATE/last-profile" 2>/dev/null)" = "$name" ]; then
+      printf "%s\n" "$TYPED" >"$STATE/last-profile"
+    fi
+    # The changes on the screen stay.
+    if [ "$name" = "$PROFILE" ]; then
+      PROFILE="$TYPED" PROFILE_PICKED=1
+      remember_profile
+    fi
+    STATUS="renamed the profile \"$name\" to \"$TYPED\""
+    # The list stays open, on the new name.
+    NAMING="" at="choice:$TYPED"
+    return 1
   else
     # The picks as the screen shows them, the changed ones too.
     PROFILE="$TYPED" PROFILE_PICKED=1
@@ -1785,8 +1810,9 @@ main_menu() {
     [ -z "$page" ] || hint="↑↓ move • ←→ change • enter open • esc close"
     if [ -n "$NAMING" ]; then
       MENU_TYPE=name hint="type a name • enter make it • esc cancel"
+      [[ $NAMING == "<"* ]] || hint="${hint/make it/rename}"
     elif [ "$OPEN" = profile ]; then
-      hint="↑↓ move • enter pick • del delete • esc close"
+      hint="↑↓ move • enter pick • r rename • del delete • esc close"
     elif [ -n "$OPEN" ]; then
       [ -z "${RANGE[$OPEN]:-}" ] || MENU_TYPE=digits
       hint="↑↓ move • enter pick${MENU_TYPE:+ • 0-9 type a number} • esc close"
@@ -1873,6 +1899,15 @@ main_menu() {
       left:choice:*) at="$OPEN" OPEN="" NAMING="" ;;
       right:choice:*) ;;
       "enter:$OPEN") OPEN="" ;;
+      rename:profile | rename:choice:*)
+        if [ "$PICKED" = profile ]; then
+          OPEN=profile at="choice:$PROFILE"
+        fi
+        if [ "$OPEN" = profile ] && [[ $at != "choice:<"* ]]; then
+          NAMING="${at#choice:}" TYPED="${at#choice:}"
+        fi
+        ;;
+      rename:*) ;;
       undo:choice:*)
         # In the list of the profiles, it undoes all.
         undo "$OPEN"
