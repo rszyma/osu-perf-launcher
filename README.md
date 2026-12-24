@@ -29,7 +29,10 @@ Frame pacing does this in a different way:
 So the game can be smooth and have low latency at a low frame rate and on a display with a low refresh rate.
 This experiment shows that it is possible, and you can try it today.
 
-An example from 12 minutes of play on a laptop, on AC power, with the patched osu! and a patched niri (2026-12-24):
+This does not need a gaming PC or a fast display.
+The numbers below come from a real 12-minute session on an ordinary laptop with integrated AMD graphics (Renoir family, from 2020).
+The display ran at only 45 Hz and osu! at only 45 frames per second,
+with the patched osu! and a patched niri, on AC power (2026-12-24):
 
 | | |
 |---|---|
@@ -37,6 +40,8 @@ An example from 12 minutes of play on a laptop, on AC power, with the patched os
 | Frame rate | 45 frames per second |
 | Typical time from the game update to the screen | 5.3 ms |
 | Repeated frames | 26 in 33,002 refreshes |
+
+So the typical delay is about a quarter of one refresh.
 
 This time does not include the keyboard, the mouse, and the response time of the display.
 
