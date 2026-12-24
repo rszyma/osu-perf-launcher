@@ -1653,6 +1653,21 @@ row_warning() {
   fi
 }
 
+# outputs_of DESC: "Headphones" for "Play HiFi quality Music (Headphones, Mic1, Mic2)", as ALSA's
+# UCM names the profiles of a card. Other names stay.
+outputs_of() {
+  local parts=() part out=""
+  if [[ $1 == *" ("*")" ]]; then
+    part="${1##* \(}"
+    IFS=, read -r -a parts <<<"${part%)}"
+    for part in "${parts[@]}"; do
+      part="${part# }"
+      [[ ${part,,} == *mic* ]] || out+="${out:+, }$part"
+    done
+  fi
+  echo "${out:-$1}"
+}
+
 # summary PAGE: the picks on the page in one line. What has its usual value shows only where the
 # line is empty without it.
 summary() {
@@ -1683,7 +1698,10 @@ summary() {
     sound)
       picked device
       for id in cardprofile:current volume:desktop rate:unset; do
-        ! visible "${id%%:*}" || [ "${VAL[${id%%:*}]}" = "${id#*:}" ] || picked "${id%%:*}"
+        ! visible "${id%%:*}" || [ "${VAL[${id%%:*}]}" = "${id#*:}" ] || case "$id" in
+          cardprofile:*) picked cardprofile "${ outputs_of "${ label cardprofile "${VAL[cardprofile]}"; }"; }" ;;
+          *) picked "${id%%:*}" ;;
+        esac
       done
       if visible periods; then
         frames="${ALSAFORCE_BUFFER:-$((VAL[period] * VAL[periods]))}"

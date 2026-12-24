@@ -6,6 +6,7 @@ nix, the sound cards and osu! are stand-ins. Run it with `nix flake check`, or o
 
 import fcntl
 import multiprocessing
+import json
 import os
 import pty
 import re
@@ -317,6 +318,34 @@ def settings_of_osu_which_turn_off_the_pacing():
         assert what in " ".join(m.text().split()), ini
         m.press("enter")
         assert "doesn't work" not in m.text(), "it is off here too"
+
+
+def summary_shortens_the_card_profile():
+    names = {
+        "a": ("Play HiFi quality Music (Headphones, Mic1, Mic2)", "Headphones"),
+        "b": ("Play HiFi quality Music (HDMI1, HDMI2, Speaker, Headset Mic)", "HDMI1, HDMI2, Speaker"),
+        "c": ("Analog Stereo Duplex", "Analog Stereo Duplex"),
+        "d": ("Digital Stereo (HDMI) Output", "Digital Stereo (HDMI) Output"),
+        "e": ("Record (Mic1)", "Record (Mic1)"),
+    }
+    dump = [{"type": "PipeWire:Interface:Device", "info": {"props": {"alsa.card": 9}, "params": {
+        "Profile": [{"index": 0}],
+        "EnumProfile": [{"index": i, "name": n, "description": d, "available": "yes"} for i, (n, (d, _)) in enumerate(names.items())],
+    }}}]  # fmt: skip
+
+    class PipeWire(Launcher):
+        def start(self):
+            self.script("pw-dump", f"cat <<'END'\n{json.dumps(dump)}\nEND")
+            super().start()
+
+    m = PipeWire(picks={"soundcard": "Fake 0", "card-profile": "name:a"})
+    m.open("Sound", "Card profile")
+    for full, short in names.values():
+        assert full in m.line(), m.line()
+        m.press("esc")
+        assert f"Fake,0 · {short} · 20 ms buffer" in m.line(), m.line()
+        m.open("Sound", "Card profile")
+        m.press("right")
 
 
 def choices_which_ask_have_a_dot():
@@ -688,7 +717,7 @@ TESTS = [
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
     no_gray_values_extras, no_gray_summaries,
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,
-    summary_names_the_mesa_fixes_which_are_off, summary_has_the_buffer_of_the_card,
+    summary_names_the_mesa_fixes_which_are_off, summary_has_the_buffer_of_the_card, summary_shortens_the_card_profile,
     settings_of_osu_which_turn_off_the_pacing,
     sources, undo,
     list_of_an_unused_setting_closes,
