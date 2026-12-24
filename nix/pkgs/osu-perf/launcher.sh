@@ -188,9 +188,9 @@ declare -A RANGE=(
   [update]="60..10000 Hz" [keydelay]="0..20 ms" [slots]="1..8"
 )
 declare -A HELP=(
-  [osu]="installed runs the osu! in \$PATH without a build; the screen tells from its nix store path whether it is official.
-lazer-tracking is ppy's official build of the newest osu!lazer release, repackaged by the lazer-tracking flake; it submits scores. For comparison: only the audio settings apply to it.
-patched is unofficial: osu and osu-framework with the latency patches, from the sources in the rows below, built here (1-2 minutes after a change).
+  [osu]="- installed runs the osu! in \$PATH without a build; the screen tells from its nix store path whether it is official.
+- lazer-tracking is ppy's official build of the newest osu!lazer release, repackaged by the lazer-tracking flake; it submits scores. For comparison: only the audio settings apply to it.
+- patched is unofficial: osu and osu-framework with the latency patches, from the sources in the rows below, built here (1-2 minutes after a change).
 It can log in, but its scores are not submitted, so they give no pp."
   [osu_src]="Where the osu code comes from. The first choice builds the newest commit of the branch in flake.lock, without a relock;
 the second builds the commit in flake.lock.
@@ -317,7 +317,9 @@ It is off by default, because gamemode's default config can pin osu to a few CPU
 \`osu-perf doctor\` shows the config, and which cores osu got."
   [prefix]="A command which starts osu, for example mangohud, taskset -c 2-5, or env VAR=value.
 osu's command goes after it as its arguments, as with %command% in Steam's launch options:
+
 COMMAND gamemoderun alsaforce -- osu! ARGS (gamemoderun only with the Gamemode row on).
+
 bash reads it, so quotes, \$VARIABLES and VAR=value before the command work.
 The command must start osu itself, and stay until osu exits: the sound card goes back to PipeWire once it exits.
 Ctrl+C and the signals of the launcher go to it, not to osu."
@@ -619,7 +621,7 @@ about() {
     video) echo "whether osu runs natively on Wayland, or on X11 through Xwayland" ;;
     device) echo "the sound card osu plays on directly, without PipeWire in between, for lower audio latency" ;;
     cardprofile) echo "which outputs of the card are on; the wrong one can mute osu" ;;
-    volume) echo "how loud the card plays while osu runs; the desktop's volume keys do not reach osu" ;;
+    volume) echo "how loud the card plays while osu runs" ;;
     rate) echo "higher rarely lowers audio latency, and on many cards only adds CPU load and crackles" ;;
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
@@ -1068,6 +1070,37 @@ gum() {
 # key AT; rows with the key "section" are headings. Fails on Esc and Ctrl+Q, with
 # ACTION esc or quit.
 MENU_POLL=""
+# wrap TEXT WIDTH -> WRAPPED: the lines of TEXT, wrapped at words. The lines of a paragraph are
+# joined first. Warnings and list items ("- ") start a new line.
+shopt -s extglob # for the color codes, which have no width
+wrap() {
+  local line word out="" indent="" plain width="$2" words
+  WRAPPED=()
+  while IFS= read -r line; do
+    plain="${line//$'\e['*([0-9;])m/}"
+    if [ -z "$plain" ] || [[ $plain == "- "* || $plain == "⚠"* || $out == *$'\e[0m' ]]; then
+      [ -z "$out" ] || WRAPPED+=("$out")
+      out="" indent=""
+      [ -n "$plain" ] || WRAPPED+=("$line")
+      [[ $plain != "- "* ]] || indent="  "
+    fi
+    read -ra words <<<"$line"
+    for word in "${words[@]}"; do
+      plain="$out $word"
+      plain="${plain//$'\e['*([0-9;])m/}"
+      if [ -z "$out" ]; then
+        out="$word"
+      elif [ "${#plain}" -gt "$width" ]; then
+        WRAPPED+=("$out")
+        out="$indent$word"
+      else
+        out+=" $word"
+      fi
+    done
+  done <<<"$1"
+  [ -z "$out" ] || WRAPPED+=("$out")
+}
+
 # What to know about a row, by its key: shows below the list while the cursor is on it.
 declare -A MENU_ABOUT=()
 menu() {
@@ -1119,7 +1152,8 @@ menu() {
       lines=$((lines + 1))
     done
     if [ -n "${MENU_ABOUT[${keys[cur]}]:-}" ]; then
-      mapfile -t about < <(fold -s -w "$((cols > 104 ? 100 : cols - 4))" <<<"${MENU_ABOUT[${keys[cur]}]}")
+      wrap "${MENU_ABOUT[${keys[cur]}]}" "$((cols > 104 ? 100 : cols - 4))"
+      about=("${WRAPPED[@]}")
       space=$((rows - lines - 4))
       if [ "${#about[@]}" -gt "$space" ]; then
         about=("${about[@]:0:space-1}" $'\e[0m\e[2m… a taller window shows the rest')
@@ -1541,7 +1575,7 @@ page_rows() {
     text="$(about "$id")"
     [[ $text == osu* ]] || text="${text^}"
     MENU_ABOUT[$id]="$text${problem:+$'\n'$problem}"
-    if lock "$id" >/dev/null; then MENU_ABOUT[$id]+=$'\n'"fixed: $(lock "$id")"; fi
+    if lock "$id" >/dev/null; then MENU_ABOUT[$id]+=$'\n\n'"fixed: $(lock "$id")"; fi
     MENU_ABOUT[$id]+=$'\n\n'"$GRAY${HELP[$id]}"
     args+=("$line" "$id")
     [ "$OPEN" != "$id" ] || choice_rows
