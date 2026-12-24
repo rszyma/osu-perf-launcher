@@ -46,6 +46,20 @@ So the typical delay is about a quarter of one refresh.
 
 This time does not include the keyboard, the mouse, and the response time of the display.
 
+### A big win for laptops
+
+Fewer frames are less work, so the computer stays cooler and uses less power.
+This matters most on a laptop: when it gets too hot, it clocks down, and that causes stutter.
+
+With 0.84 ms of GPU time per frame, as in the session above:
+
+| Frames per second | The GPU is busy |
+|---|---|
+| 45, with frame pacing | about 4 % of the time |
+| 1000, for low latency without frame pacing | about 84 % of the time |
+
+This is a calculation from the time per frame. We did not measure the power and the heat yet.
+
 ## An integrated GPU is enough, and recommended
 
 osu! can run with low latency on the integrated GPU of the CPU.
@@ -95,6 +109,7 @@ Examples that we found during this project:
 | gamemode | it can limit osu! to a few CPU cores | a setting: `pin_cores=no` |
 
 Some limits are real: a computer that is too hot, or one that is too slow for the game.
+A low frame rate helps with both.
 
 ### How to find the reason
 
