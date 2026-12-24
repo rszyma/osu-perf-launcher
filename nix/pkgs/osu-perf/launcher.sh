@@ -675,8 +675,8 @@ warning() {
     pacing:1)
       # osu-framework paces only with OpenGL and without vertical sync.
       case "$OSU_RENDERER" in
-        Vulkan | Deferred_Vulkan) warn "off in osu!: the renderer is Vulkan" ;;
-        *) [[ $OSU_FRAME_SYNC != VSync* ]] || warn "off in osu!: the frame limiter is VSync" ;;
+        Vulkan | Deferred_Vulkan) warn "doesn't work with Vulkan" ;;
+        *) [[ $OSU_FRAME_SYNC != VSync* ]] || warn "doesn't work with VSync" ;;
       esac
       ;;
   esac
@@ -1733,10 +1733,9 @@ page_rows() {
       # Short enough for the row.
       line+="${problem:+  $problem}"
       if [ "$id" = pacing ] && [ -n "$problem" ]; then
-        problem="To use it, pick another one in osu!: Settings > Graphics > "
         case "$OSU_RENDERER" in
-          *Vulkan) problem+="Renderer (Automatic or OpenGL), then restart osu!." ;;
-          *) problem+="Frame limiter." ;;
+          *Vulkan) problem="osu! is set to Vulkan. Pick Automatic or OpenGL in osu!: Settings > Graphics > Renderer." ;;
+          *) problem="osu! is set to VSync. Pick another frame limiter in osu!: Settings > Graphics > Frame limiter." ;;
         esac
       else
         problem=""
@@ -1815,6 +1814,8 @@ main_menu() {
         problem=""
       done
       MENU_ABOUT["page:$other"]="Enter shows the settings."
+      # The line names several settings.
+      [ "$id" != pacing ] || problem="${problem/⚠ /⚠ frame pacing }"
       if [ "$other" = game ] || { [ -n "$problem" ] && [ "$id" = pacing ]; }; then
         line+="${problem:+  $problem}"
       elif [ -n "$problem" ]; then

@@ -304,19 +304,19 @@ def settings_of_osu_which_turn_off_the_pacing():
     for ini, env, text, what in (
         ("Renderer = Automatic\nFrameSync = Limit2x\n", {}, "", ""),
         ("Renderer = OpenGL\nFrameSync = Unlimited\n", {}, "", ""),
-        ("VolumeUniversal = 1\nRenderer = Deferred_Vulkan\n", {}, "the renderer is Vulkan", "Renderer (Automatic or OpenGL)"),
+        ("VolumeUniversal = 1\nRenderer = Deferred_Vulkan\n", {}, "Vulkan", "Pick Automatic or OpenGL in osu!"),
         ("Renderer = Vulkan\n", {"OSU_GRAPHICS_RENDERER": "gl"}, "", ""),
-        ("FrameSync = VSync", {}, "the frame limiter is VSync", "Frame limiter."),
-        ("FrameSync = VSyncVRR\r\n", {}, "the frame limiter is VSync", "Frame limiter."),
+        ("FrameSync = VSync", {}, "VSync", "Pick another frame limiter in osu!"),
+        ("FrameSync = VSyncVRR\r\n", {}, "VSync", "Pick another frame limiter in osu!"),
     ):
         m = Launcher(ini=ini, env=env)
         m.go("Frames and input")
-        assert ("⚠ off in osu!: " + text in m.line()) if text else "off in osu!" not in m.text(), (ini, m.line())
+        assert ("⚠ frame pacing doesn't work with " + text in m.line()) if text else "doesn't work" not in m.text(), (ini, m.line())
         m.open("Frames and input", "Frame pacing")
-        assert m.line().rstrip().endswith("on  ⚠ off in osu!: " + text if text else "on"), (ini, m.line())
+        assert m.line().rstrip().endswith("on  ⚠ doesn't work with " + text if text else "on"), (ini, m.line())
         assert what in " ".join(m.text().split()), ini
         m.press("enter")
-        assert "off in osu!" not in m.text(), "it is off here too"
+        assert "doesn't work" not in m.text(), "it is off here too"
 
 
 def choices_which_ask_have_a_dot():
