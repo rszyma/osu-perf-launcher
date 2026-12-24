@@ -148,11 +148,19 @@ We do not expect that osu! accepts the frame pacer from this project: it works o
 A solution for all platforms needs these steps first:
 
 1. Wayland gets a standard protocol with which a compositor tells its deadline.
-   This project uses an experimental one.
+   There is a [proposal to add the deadline to the presentation-time protocol](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/454).
 2. SDL, the library which osu! uses for windows and input, supports it, together with the equivalents on other platforms.
+   SDL has open requests for [presentation protocols](https://github.com/libsdl-org/SDL/issues/9559)
+   and for [frame pacing](https://github.com/libsdl-org/SDL/issues/10160).
 3. osu! updates SDL, and gets frame pacing that works on all platforms.
 
 Until then, this project is a way to try the result and to measure it.
+
+The code of the experiment:
+
+- [osu! with the patches](https://github.com/rszyma/osu/tree/llm-perf-patches)
+- [osu-framework with the patches](https://github.com/rszyma/osu-framework/tree/llm-perf-patches), which has the frame pacer
+- [niri with the patches](https://github.com/rszyma/niri/tree/max-render-time%2Badaptive), which composites late and reports its deadline
 
 ## Run
 
