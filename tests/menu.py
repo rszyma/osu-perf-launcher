@@ -261,7 +261,7 @@ def blue_differs_from_a_new_profile():
         m.go(group)
         line = m.screen.buffer[m.row()]
         assert BLUE not in {line[x].fg for x in range(100)}, m.line()
-    m.open("Frames and input", "Click delay")
+    m.open("Frames and input", "Key delay")
     assert color() == "default"
     m.press("right")
     assert color() == BLUE
@@ -373,7 +373,7 @@ def choices_which_ask_have_a_dot():
 
 def list_of_choices():
     m = Launcher()
-    m.open("Frames and input", "Click delay")
+    m.open("Frames and input", "Key delay")
     before = m.line()
     m.press("enter")
     assert "◉ 0.5 ms" in m.line() and re.search("○ 0.*◉ 0.5 ms.*○ 1 ms.*○ 2 ms", m.text().replace("off", "0"), re.S)
@@ -464,7 +464,7 @@ def undo():
     m = Launcher(picks={"soundcard": "Fake 0", "period": "64"})
     m.open("Frames and input", "Fresh input")
     m.press("right")
-    m.go("Click delay")
+    m.go("Key delay")
     m.press("right", "u")
     assert "0.5 ms" in m.line() and "●" not in m.line(), "undoes the setting"
     assert re.search(r"Fresh input +off ●", m.text()), "and only this one"
@@ -472,7 +472,7 @@ def undo():
     assert "nothing changed here" in m.screen.display[1]
     # In the list too.
     m.press("right", "enter", "u")
-    assert re.search(r"Click delay +0.5 ms$", m.line()) and "○" not in m.text()
+    assert re.search(r"Key delay +0.5 ms$", m.line()) and "○" not in m.text()
     m.press("esc")
     m.open("Sound", "Sample rate")
     m.press("right", "right")
@@ -494,14 +494,14 @@ def left_and_right():
     m.open("Frames and input", "Fresh input")
     m.press("enter")
     assert "off ●" in m.line(), "Enter switches what is on or off"
-    m.go("Click delay")
+    m.go("Key delay")
     for _ in range(8):
         m.press("left")
     assert " off " in m.line(), "stops at the smallest"
     # Presses which arrive together all count, also another key after them.
     os.write(m.fd, (KEYS["right"] * 3 + KEYS["up"]).encode())
     m.wait(lambda: "Update rate" in m.line())
-    assert re.search(r"Click delay +2 ms", m.text())
+    assert re.search(r"Key delay +2 ms", m.text())
 
 
 def sound_needs_a_device():
@@ -630,7 +630,7 @@ def notes_of_the_profiles():
     m.press("enter")
     column = m.line().index("patched Mesa")
     for name, note in (
-        ("◉ default", "patched Mesa"), ("○ empty", ""), ("○ giga", "Fake,0 · 5.80 ms buffer · 2000 Hz updates · no click delay · gamemode"),
+        ("◉ default", "patched Mesa"), ("○ empty", ""), ("○ giga", "Fake,0 · 5.80 ms buffer · 2000 Hz updates · no key delay · gamemode"),
         ("○ release", "lazer-tracking · X11"),
     ):  # fmt: skip
         m.go(name, "up" if name == "◉ default" else "down")
@@ -651,14 +651,14 @@ def notes_leave_out_what_all_profiles_have():
     assert re.search("◉ default$", m.line()), "nothing to tell it apart from"
     m.go("copy…")
     m.press("enter", *"two", "enter")
-    m.open("Frames and input", "Click delay")
+    m.open("Frames and input", "Key delay")
     m.press("right", "esc")
     m.go("Profile", "up")
     m.press("enter")
-    assert re.search("◉ two +4 ms click delay$", m.line()), m.line()
-    assert re.search("○ default +3 ms click delay$", m.text(), re.M)
+    assert re.search("◉ two +4 ms key delay$", m.line()), m.line()
+    assert re.search("○ default +3 ms key delay$", m.text(), re.M)
     m.press("r", "x", "enter")
-    assert re.search("◉ twox +4 ms click delay$", m.line()), m.line()
+    assert re.search("◉ twox +4 ms key delay$", m.line()), m.line()
 
 
 def rename_a_profile():

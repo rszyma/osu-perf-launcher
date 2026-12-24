@@ -19,7 +19,7 @@
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128; else the picked periods × period)
 #   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
-#   OSU_FRAMEWORK_KEY_DELAY=0..20    (in ms, e.g. 0.5; 0 registers clicks at once)
+#   OSU_FRAMEWORK_KEY_DELAY=0..20    (in ms, e.g. 0.5; 0 registers keys at once)
 #   OSU_FRAMEWORK_FRAME_PACING=1|0
 #   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
 #   OSU_FRAMEWORK_FRAME_PACING_DEADLINE=1|0
@@ -141,14 +141,14 @@ declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="ALSA device" [cardprofile]="Card profile" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
-  [video]="Display protocol" [update]="Update rate" [keydelay]="Click delay" [pacing]="Frame pacing" [slots]="Frames per refresh"
+  [video]="Display protocol" [update]="Update rate" [keydelay]="Key delay" [pacing]="Frame pacing" [slots]="Frames per refresh"
   [fresh]="Fresh input" [deadline]="Compositor deadline" [framelog]="Frame log" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="audio device" [cardprofile]="card profile" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
-  [video]="display protocol" [update]="update rate" [keydelay]="click delay" [pacing]="frame pacing" [slots]="frames per refresh"
+  [video]="display protocol" [update]="update rate" [keydelay]="key delay" [pacing]="frame pacing" [slots]="frames per refresh"
   [fresh]="fresh input" [deadline]="compositor deadline" [framelog]="frame log" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
@@ -659,7 +659,7 @@ about() {
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
-    keydelay) echo "registers keyboard clicks slightly late, just like stable, so that hits feel the same as there" ;;
+    keydelay) echo "registers key presses slightly late, just like stable, so that hits feel the same as there" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     fresh) echo "lower and more even input latency, by up to one game update" ;;
@@ -773,7 +773,7 @@ fact() {
     update:*) echo "input waits ${ ms 1 $((v * 2)); } on average" ;;
     slots:1) echo "recommended" ;;
     slots:*) echo "up to $v× the monitor's Hz" ;;
-    keydelay:0) echo "register clicks at once" ;;
+    keydelay:0) echo "register key presses at once" ;;
     keydelay:0.5) echo "about like stable at 1000 fps" ;;
     keydelay:1) echo "about like stable at 480 fps" ;;
     keydelay:4) echo "about like stable at 120 fps" ;;
@@ -792,7 +792,7 @@ describe() {
     osu:release)
       echo "ppy's official build of the newest release, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub"). Scores are submitted."
       echo
-      echo "It does not have the latency patches, so frame pacing, the update rate and the click delay do not apply."
+      echo "It does not have the latency patches, so frame pacing, the update rate and the key delay do not apply."
       ;;
     osu:path)
       if [ "${ path_kind; }" = missing ]; then
@@ -1738,9 +1738,9 @@ summary() {
         fi
         [ "${VAL[update]}" = unset ] || picked update "${ label update "${VAL[update]}"; } updates"
         if [ "${VAL[keydelay]}" = 0 ]; then
-          picked keydelay "no click delay"
+          picked keydelay "no key delay"
         else
-          picked keydelay "${ label keydelay "${VAL[keydelay]}"; } click delay"
+          picked keydelay "${ label keydelay "${VAL[keydelay]}"; } key delay"
         fi
       fi
       ;;
@@ -2842,7 +2842,7 @@ else
   info "playing on the audio device selected in osu${settings:+ with ${settings#, }}"
 fi
 [ -z "${OSU_FRAMEWORK_MAXIMUM_FPS:-}" ] || info "updating at up to $OSU_FRAMEWORK_MAXIMUM_FPS Hz"
-[ "${OSU_FRAMEWORK_KEY_DELAY:-0}" = 0 ] || info "registering keyboard clicks $OSU_FRAMEWORK_KEY_DELAY ms late, like stable"
+[ "${OSU_FRAMEWORK_KEY_DELAY:-0}" = 0 ] || info "registering key presses $OSU_FRAMEWORK_KEY_DELAY ms late, like stable"
 [ "${OSU_FRAMEWORK_FRAME_PACING:-}" != 0 ] || info "frame pacing off"
 [ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
 [ "${OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE:-}" != 1 ] || info "a game update runs right before each shown frame"
