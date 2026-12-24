@@ -24,7 +24,7 @@ fi
 
 # The frame pacer of the patched osu! is what this niri is for.
 export OSU_PERF_LAUNCHER_DEFAULT_OSU="${OSU_PERF_LAUNCHER_DEFAULT_OSU:-source}"
-export OSU_PERF_LAUNCHER_KEYS="$MOD+Enter terminal • $MOD+←→ other window • $MOD+Shift+E quit niri • $MOD+Shift+/ all keys"
+export OSU_PERF_LAUNCHER_KEYS="$MOD+Enter terminal • Alt+Tab other window • $MOD+Shift+E quit niri • $MOD+Shift+/ all keys"
 
 foot --app-id=osu-perf --title=osu-perf --maximized --font=monospace:size=14 --override=pad=24x24 \
   "$OSU_PERF" --hold "$@" || code=$?

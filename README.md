@@ -207,7 +207,7 @@ If that file has an `output`, the launcher does not change the refresh rate of a
 | Keys | Do |
 |---|---|
 | Super+Enter | open a terminal, for example for `doctor --live` |
-| Super+Left, Super+Right | go to another window |
+| Alt+Tab | go to another window |
 | Super+Shift+E | quit niri |
 | Super+Shift+/ | show all keys |
 

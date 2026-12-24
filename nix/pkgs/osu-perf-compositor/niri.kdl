@@ -43,8 +43,8 @@ binds {
     Mod+Return hotkey-overlay-title="Open a Terminal" { spawn "foot"; }
     Mod+Q repeat=false { close-window; }
     Mod+F { fullscreen-window; }
-    Mod+Left { focus-column-left; }
-    Mod+Right { focus-column-right; }
+    // Not Mod+Left and Mod+Right: kmscon switches ttys with them, also while niri runs in it.
+    // Alt+Tab is a default of niri.
     Mod+Shift+E { quit; }
     Ctrl+Alt+Delete { quit; }
 
