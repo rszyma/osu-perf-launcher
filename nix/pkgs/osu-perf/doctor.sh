@@ -604,8 +604,8 @@ not_checked() {
     "\`osu-perf doctor --live\` counts it for each frame on niri"
   report tip "Keyboard, keypad, mouse" "their own settings: polling rate, and the actuation point of analog keys" \
     "set them in the device's own app; a shallow actuation point sends the press before the key bottoms out"
-  report tip "Hit sounds" "silence or a slow start at the beginning of the skin's samples sounds late" \
-    "\`osu-perf doctor --live\` measures the ones which you hear (with Frame log on)"
+  report tip "Hit sounds" "if the sound files of the skin or map start with silence, each click sounds late" \
+    "\`osu-perf doctor --live\` checks the files which osu plays (with Frame log on)"
   report tip "After the sound card" "wired headphones add nothing; speakers with built-in processing a few ms; Bluetooth tens of ms"
   report tip Display "response time and overdrive" "set them in the monitor's menu"
   report tip "The whole chain" "from key press to sound, the real delay" \

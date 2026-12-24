@@ -769,16 +769,22 @@ impl Session {
                 *silence >= SILENT_SOUND || name.contains("hitnormal") && *start >= SLOW_SOUND
             })
             .map(|(name, (silence, start))| {
-                format!("{name}: silent for {silence:.1} ms, loud after {start:.1} ms")
+                format!("{name}: {silence:.1} ms of silence, loud after {start:.1} ms")
             })
             .collect();
-        let count = plural(self.hit_sounds.len() as u32, "hit sound");
+        let count = plural(self.hit_sounds.len() as u32, "sound file");
         let detail = if late.is_empty() {
-            format!("the {count} which you heard start at once")
+            format!(
+                "no noticeable delay from your skin or map: checked {count} for silence before the hit"
+            )
         } else {
-            format!("{} of {count} start late\n{}", late.len(), late.join("\n"))
+            format!(
+                "clicks can sound late: {} of {count} from your skin or map start with silence or too quietly\n{}",
+                late.len(),
+                late.join("\n")
+            )
         };
-        let hint = "cut the start of these samples in an audio editor, or use another skin; they can also come from the map";
+        let hint = "use another skin, or cut the quiet start of these files in an audio editor; if only one map has it, the files are from the map";
         Some(result("Hit sounds", !late.is_empty(), detail, hint))
     }
 
