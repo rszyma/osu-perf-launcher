@@ -376,13 +376,13 @@ def list_of_choices():
     m.open("Frames and input", "Key delay")
     before = m.line()
     m.press("enter")
-    assert "◉ 0.5 ms" in m.line() and re.search("○ 0.*◉ 0.5 ms.*○ 1 ms.*○ 2 ms", m.text().replace("off", "0"), re.S)
+    assert "◉ off" in m.line() and re.search("◉ off.*○ 0.5 ms.*○ 1 ms.*○ 2 ms", m.text(), re.S)
     m.press("esc")
     assert m.line() == before and "○" not in m.text() and "│" in m.text()
     m.press("enter", "down")
-    assert "› ○ 1 ms" in m.line(), "the cursor is next to the choice"
+    assert "› ○ 0.5 ms" in m.line(), "the cursor is next to the choice"
     m.press("enter")
-    assert " 1 ms ●" in m.line() and "○" not in m.text()
+    assert " 0.5 ms ●" in m.line() and "○" not in m.text()
     m.press("u")
     assert m.line() == before
     m.press("enter", "1", "5", "backspace", "7", "enter")
@@ -466,13 +466,13 @@ def undo():
     m.press("right")
     m.go("Key delay")
     m.press("right", "u")
-    assert "0.5 ms" in m.line() and "●" not in m.line(), "undoes the setting"
+    assert " off" in m.line() and "●" not in m.line(), "undoes the setting"
     assert re.search(r"Fresh input +off ●", m.text()), "and only this one"
     m.press("u")
     assert "nothing changed here" in m.screen.display[1]
     # In the list too.
     m.press("right", "enter", "u")
-    assert re.search(r"Key delay +0.5 ms$", m.line()) and "○" not in m.text()
+    assert re.search(r"Key delay +off$", m.line()) and "○" not in m.text()
     m.press("esc")
     m.open("Sound", "Sample rate")
     m.press("right", "right")
@@ -497,7 +497,7 @@ def left_and_right():
     m.go("Key delay")
     for _ in range(8):
         m.press("left")
-    assert " off " in m.line(), "stops at the smallest"
+    assert re.search(r"Key delay +off$", m.line()), "stops at the smallest"
     # Presses which arrive together all count, also another key after them.
     os.write(m.fd, (KEYS["right"] * 3 + KEYS["up"]).encode())
     m.wait(lambda: "Update rate" in m.line())
@@ -619,7 +619,7 @@ def notes_of_the_profiles():
     folder = os.path.dirname(os.path.dirname(m.picks))
     for name, picks in (
         ("empty", {}),
-        ("giga", {"soundcard": "Fake 0", "period": "128", "click-delay": "0", "update-rate": "2000", "gamemode": "1"}),
+        ("giga", {"soundcard": "Fake 0", "period": "128", "click-delay": "2", "update-rate": "2000", "gamemode": "1"}),
         ("release", {"osu": "release", "click-delay": "5", "display-protocol": "x11", "volume": "loud"}),
     ):
         os.makedirs(f"{folder}/{name}")
@@ -630,7 +630,7 @@ def notes_of_the_profiles():
     m.press("enter")
     column = m.line().index("patched Mesa")
     for name, note in (
-        ("◉ default", "patched Mesa"), ("○ empty", ""), ("○ giga", "Fake,0 · 5.80 ms buffer · 2000 Hz updates · no key delay · gamemode"),
+        ("◉ default", "patched Mesa"), ("○ empty", ""), ("○ giga", "Fake,0 · 5.80 ms buffer · 2000 Hz updates · 2 ms key delay · gamemode"),
         ("○ release", "lazer-tracking · X11"),
     ):  # fmt: skip
         m.go(name, "up" if name == "◉ default" else "down")

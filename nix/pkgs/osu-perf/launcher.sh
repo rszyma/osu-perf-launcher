@@ -239,7 +239,7 @@ Caveats:
 - Hits and hit sounds come later by the same time.
 - A click slightly too late, when the cursor already leaves the circle, misses more easily.
 - Mouse buttons are not delayed.
-- Needs an osu-framework source with OSU_FRAMEWORK_KEY_DELAY; others ignore it."
+- Needs an osu-framework source with OSU_FRAMEWORK_KEY_DELAY; others ignore it. Versions before 2026-12-24 read 0.5 ms as off."
   [pacing]="With it enabled, osu measures how long frames take to render,
 and based on this, times each next frame to finish just before the compositor needs it.
 
@@ -477,8 +477,8 @@ set_defaults() {
       periods) DEFAULT[$id]=2 ;;
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.
       slots) DEFAULT[$id]=1 ;;
-      # What stable has on average at its default frame limit from 120 Hz on (960 fps).
-      keydelay) DEFAULT[$id]=0.5 ;;
+      # It only adds latency, for the feel of stable.
+      keydelay) DEFAULT[$id]=0 ;;
       # Compositors without the protocol ignore it: the pacer then works as with it off.
       deadline) DEFAULT[$id]=1 ;;
       fresh) DEFAULT[$id]=1 ;;
@@ -659,7 +659,7 @@ about() {
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
-    keydelay) echo "registers key presses slightly late, just like stable, so that hits feel the same as there" ;;
+    keydelay) echo "adds latency to key presses, like a slower keyboard, for players who want the timing of stable" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     fresh) echo "lower and more even input latency, by up to one game update" ;;
@@ -1737,11 +1737,7 @@ summary() {
           [ "${VAL[deadline]}" = 1 ] || picked deadline "no compositor deadline"
         fi
         [ "${VAL[update]}" = unset ] || picked update "${ label update "${VAL[update]}"; } updates"
-        if [ "${VAL[keydelay]}" = 0 ]; then
-          picked keydelay "no key delay"
-        else
-          picked keydelay "${ label keydelay "${VAL[keydelay]}"; } key delay"
-        fi
+        [ "${VAL[keydelay]}" = 0 ] || picked keydelay "${ label keydelay "${VAL[keydelay]}"; } key delay"
       fi
       ;;
     extras)
