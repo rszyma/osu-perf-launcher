@@ -30,7 +30,8 @@ So the game can be smooth and have low latency at a low frame rate and on a disp
 This experiment shows that it is possible, and you can try it today.
 
 This does not need a gaming PC or a fast display.
-The numbers below come from a real 12-minute session on an ordinary laptop with integrated AMD graphics (Renoir family, from 2020).
+The numbers below come from a real 12-minute session on a laptop from 2021 for home and office use, not for games:
+an HP 15s-eq1xxx with a Ryzen 5 4500U and its integrated graphics.
 The display ran at only 45 Hz and osu! at only 45 frames per second,
 with the patched osu! and a patched niri, on AC power (2026-12-24):
 
@@ -70,6 +71,20 @@ It has more than 20 checks, and suggests a fix for most problems that it finds:
 During play, the live view records each late frame, says which part was slow, such as the CPU, the GPU, or the compositor,
 and suggests what is wrong.
 It cannot explain every stutter: some stay "unknown", and then the kernel traces below can help.
+
+## Tested hardware
+
+So far, the frame pacing was tested on two computers, both with NixOS, Linux 7.3, and a patched niri:
+
+| | Laptop | Desktop |
+|---|---|---|
+| Model | HP Laptop 15s-eq1xxx, from 2021 | custom built |
+| CPU | AMD Ryzen 5 4500U (6 cores) | AMD Ryzen 9 9950X |
+| GPU | AMD Radeon Vega, integrated in the CPU | AMD Radeon, integrated in the CPU |
+| Display | the internal one, 1920x1080 at 45 Hz (a custom mode) | an external one on HDMI, 1920x1080 at 180 Hz and 60 Hz |
+
+NVIDIA and Intel GPUs are not tested yet.
+Results from other hardware are welcome.
 
 ## Why this is not in osu!
 
