@@ -13,6 +13,7 @@ import select
 import shutil
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -262,6 +263,32 @@ def list_of_choices():
     assert "type a number, 0 to 20 ms" in m.screen.display[1] and "99" in m.line()
 
 
+def sources():
+    m = Launcher()
+    clone = m.home + "/osu"
+    git = ["git", "-C", clone, "-c", "user.name=t", "-c", "user.email=t"]
+    subprocess.run(["git", "init", "-q", "-b", "my-branch", clone], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "t"], check=True)
+    m.open("osu! ", "osu source")
+    assert re.search(r"default · github:\S+/osu/[0-9a-f]{7}$", m.line())
+    m.press("enter")
+    assert re.search(r"› ◉ default +github:\S+/osu/[0-9a-f]{7}$", m.line())
+    assert re.search(r"○ newest +github:\S+/osu/\S+", m.text())
+    for name, value in (("local files…", "local files · ~/osu ●"), ("local branch…", "branch my-branch · ~/osu ●")):
+        m.go(name)
+        os.write(m.fd, b"\r")
+        m.wait(lambda: "Path to the osu clone" in m.text())
+        os.write(m.fd, b"\x15" + clone.encode() + b"\r")
+        if "branch" in name:
+            m.wait(lambda: "Branch of" in m.text())
+            m.press("enter")
+        m.wait(lambda: value in m.text())
+        m.press("enter")
+        assert "◉ " + value.split(" ·")[0] in m.line()
+    m.press("esc", "esc")
+    assert "patched · osu: branch my-branch" in m.line()
+
+
 def left_and_right():
     m = Launcher()
     m.open("Frames and input", "Fresh input")
@@ -400,7 +427,8 @@ def what_is_left_to_build():
 TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
-    no_gray_values_extras, no_gray_summaries, list_of_choices, left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
+    no_gray_values_extras, no_gray_summaries, list_of_choices, sources,
+    left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
     profiles, what_is_left_to_build,
 ]  # fmt: skip
 

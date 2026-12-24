@@ -100,7 +100,10 @@
       checks.${system}.menu =
         pkgs.runCommand "osu-perf-menu-test"
           {
-            nativeBuildInputs = [ (pkgs.python3.withPackages (p: [ p.pyte ])) ];
+            nativeBuildInputs = [
+              (pkgs.python3.withPackages (p: [ p.pyte ]))
+              pkgs.gitMinimal
+            ];
           }
           ''
             python3 ${./tests/menu.py} ${self.packages.${system}.osu-perf}/bin/osu-perf | tee $out

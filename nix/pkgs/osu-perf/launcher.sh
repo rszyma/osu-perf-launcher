@@ -193,10 +193,8 @@ declare -A HELP=(
 - lazer-tracking is ppy's official build of the newest osu!lazer release, repackaged by the lazer-tracking flake; it submits scores. For comparison: only the audio settings apply to it.
 - patched is unofficial: osu and osu-framework with the latency patches, from the sources in the rows below, built here (1-2 minutes after a change).
 It can log in, but its scores are not submitted, so they give no pp."
-  [osu_src]="The first choice builds the newest commit of the branch in flake.lock, without a relock;
-the second builds the commit in flake.lock.
-A local clone builds a branch of it as committed; its working tree also takes uncommitted changes of tracked files.
-A flake ref builds what it names, e.g. github:owner/repo/branch."
+  [osu_src]="A local branch is built as committed. Local files also take uncommitted changes of tracked files.
+A flake ref is any other place which nix can fetch from."
   [fw_src]="The same choices as for the osu source."
   [mesa]="Building it takes 5-20 minutes.
 It comes from a pinned nixpkgs, so it rebuilds rarely, and its version can be older than the system's Mesa. That does no harm:
@@ -581,12 +579,10 @@ label() {
     cardprofile:name:*) echo "${PROFILE_DESC[${2#name:}]:-${2#name:}}" ;;
     volume:desktop) echo "desktop volume" ;;
     volume:*) echo "$2%" ;;
-    *_src:github | *_src:locked) src_label "$1" "$2" ;;
-    *_src:branch:*)
-      local v="${2#branch:}"
-      echo "${ tilde "${v%@*}"; } @ ${v##*@}"
-      ;;
-    *_src:tree:*) echo "${ tilde "${2#tree:}"; } (working tree)" ;;
+    *_src:locked) echo default ;;
+    *_src:github) echo newest ;;
+    *_src:branch:*) echo "branch ${2##*@}" ;;
+    *_src:tree:*) echo "local files" ;;
     *_src:ref:*) echo "${2#ref:}" ;;
     pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
     pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
@@ -609,6 +605,17 @@ label() {
       ;;
     *:) echo - ;;
     *) echo "$2" ;;
+  esac
+}
+
+# src_from ID V: where the source V is, as a flake ref or the path of a clone.
+src_from() {
+  local v="${2#*:}"
+  case "$2" in
+    github | locked) src_label "$1" "$2" ;;
+    branch:*) tilde "${v%@*}" ;;
+    tree:*) tilde "$v" ;;
+    ref:*) echo "$v" ;;
   esac
 }
 
@@ -686,11 +693,11 @@ fact() {
         *) warn "scores are not submitted" ;;
       esac
       ;;
-    *_src:github) echo "the newest commit" ;;
-    *_src:locked) echo "the commit in the launcher's flake.lock" ;;
-    *_src:"<branch>") echo "of a local clone, as committed" ;;
-    *_src:"<tree>") echo "a local clone with its uncommitted changes" ;;
+    *_src:"<branch>") echo "of a git clone on this computer" ;;
+    *_src:"<tree>") echo "of a git clone on this computer, with uncommitted changes" ;;
     *_src:"<ref>") echo "for example github:owner/repo/branch" ;;
+    *_src:ref:*) ;;
+    *_src:*) src_from "$id" "$v" ;;
     prefix:"<cmd>") echo "for example mangohud" ;;
     device:skip) ;;
     device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
@@ -733,9 +740,11 @@ describe() {
   local id="$1" v="$2"
   [ "$v" != "<typed>" ] || return 0
   case "$id:$v" in
-    osu:source) echo "Latency patches from ${ label osu_src "${VAL[osu_src]}"; } and ${ label fw_src "${VAL[fw_src]}"; }, built from source. Unofficial, so no pp." ;;
+    osu:source) echo "Latency patches from ${ src_from osu_src "${VAL[osu_src]}"; } and ${ src_from fw_src "${VAL[fw_src]}"; }, built from source. Unofficial, so no pp." ;;
     osu:release) echo "ppy's build, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub")." ;;
     osu:path) [ "${ path_kind; }" = missing ] || path_osu ;;
+    *_src:locked) echo "The version which comes with this launcher. It changes when the launcher is updated." ;;
+    *_src:github) echo "The newest commit of the branch on GitHub. It may be untested, and can need a build at each start." ;;
     device:skip) echo "osu's output device setting stays as it is." ;;
     volume:desktop) echo "The card keeps the volume which the desktop had before osu starts." ;;
     volume:*) echo "As loud as $v% on the desktop." ;;
@@ -765,7 +774,7 @@ choices() {
   case "$id" in
     osu) printf "%s\n" path release source ;;
     osu_src | fw_src)
-      printf '%s\n' github locked
+      printf '%s\n' locked github
       [[ ${VAL[$id]} != branch:* && ${VAL[$id]} != tree:* && ${VAL[$id]} != ref:* ]] || echo "${VAL[$id]}"
       printf '%s\n' "<branch>" "<tree>" "<ref>"
       ;;
@@ -1019,7 +1028,7 @@ value_color() {
   case "$1:$2" in
     mesa:on | pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) printf '\e[38;5;114m' ;;
     *:none | *:off | keydelay:0 | pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0 | \
-      *:unset | device:skip | cardprofile:current | volume:desktop | *_src:github | *_src:locked | \
+      *:unset | device:skip | cardprofile:current | volume:desktop | *_src:locked | \
       video:wayland | slots:1 | periods:2) printf '\e[0m' ;;
     *) printf '\e[38;5;117m' ;;
   esac
@@ -1288,8 +1297,8 @@ choose() {
 choice_name() {
   local name
   case "$1:$2" in
-    *_src:"<branch>") echo "branch…" ;;
-    *_src:"<tree>") echo "working tree…" ;;
+    *_src:"<branch>") echo "local branch…" ;;
+    *_src:"<tree>") echo "local files…" ;;
     *_src:"<ref>") echo "flake ref…" ;;
     prefix:"<cmd>") echo "command…" ;;
     *:"<typed>") echo "${TYPED:-other}${TYPED:+▏}" ;;
@@ -1542,7 +1551,7 @@ summary() {
     game)
       picked osu
       for id in osu_src fw_src; do
-        ! visible "$id" || [[ ${VAL[$id]} == github || ${VAL[$id]} == locked ]] || picked "$id"
+        ! visible "$id" || [ "${VAL[$id]}" = locked ] || picked "$id" "${TITLE[$id]% source}: ${ label "$id" "${VAL[$id]}"; }"
       done
       ;;
     graphics)
@@ -1620,6 +1629,7 @@ page_rows() {
     if visible "$id"; then
       value="${ value_color "$id" "${VAL[$id]}"; }$value"$'\e[0m'
       [ "${VAL[$id]}" != unset ] || value+="$GRAY · osu default"$'\e[0m'
+      [[ $id != *_src || ${VAL[$id]} == ref:* ]] || value+="$GRAY · ${ src_from "$id" "${VAL[$id]}"; }"$'\e[0m'
       [ "$id" != device ] || [ -z "${DEVICE_NAME[${VAL[$id]}]:-}" ] || value+="$GRAY · ${DEVICE_NAME[${VAL[$id]}]}"$'\e[0m'
       [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || value+=" "$'\e[33m●\e[0m'
     fi
