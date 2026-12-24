@@ -184,7 +184,7 @@ declare -A FILE=(
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
 declare -A RANGE=(
-  [volume]="1..100 %" [rate]="8000..384000 Hz" [period]="8..8192 frames" [periods]="2..16"
+  [volume]="1..100 %" [rate]="8000..384000 Hz" [period]="8..8192 frames" [periods]="2..16 periods"
   [update]="60..10000 Hz" [keydelay]="0..20 ms" [slots]="1..8"
 )
 declare -A HELP=(
@@ -602,11 +602,11 @@ label() {
     rate:* | update:*) echo "$2 Hz" ;;
     keydelay:0) echo off ;;
     keydelay:*) echo "$2 ms" ;;
-    period:*) echo "$2 frames ($(ms "$2" "$(rate)"))" ;;
+    period:*) echo "$(ms "$2" "$(rate)") ($2 frames)" ;;
     periods:*)
       local p="${VAL[period]}"
       is_number "$p" || p=$(($(rate) * DEFAULT_PERIOD_MS / 1000))
-      echo "$2 periods ($(ms $(($2 * p)) "$(rate)"))"
+      echo "$(ms $(($2 * p)) "$(rate)") ($2 periods)"
       ;;
     *:) echo - ;;
     *) echo "$2" ;;
@@ -673,92 +673,79 @@ warning() {
   esac
 }
 
-# describe ID V: a line about V in the picker, or about osu's own value for "unset".
-describe() {
-  local id="$1" v="$2"
-  frames() { echo "$1 frames = $(ms "$1" "$(rate)") at $(rate) Hz"; }
+# fact ID V: a few words about the choice V, next to it in the list. Empty if its name says it all.
+fact() {
+  local id="$1" v="$2" plays=0 out=""
   case "$id:$v" in
-    osu:source) echo "unofficial: latency patches from $(label osu_src "${VAL[osu_src]}") + $(label fw_src "${VAL[fw_src]}"), built from source  $(warn "scores are not submitted: no pp")" ;;
-    osu:release) echo "ppy's official build, newest release, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub")" ;;
+    osu:source) warn "scores are not submitted" ;;
+    osu:release) echo "official, newest release" ;;
     osu:path)
       case "$(path_kind)" in
         missing) warn "no osu! in \$PATH" ;;
-        official) path_osu ;;
-        unknown) echo "$(path_osu), a build of unknown origin" ;;
-        *) echo "$(path_osu)  $(warn "scores are not submitted: no pp")" ;;
+        official) ;;
+        unknown) echo "a build of unknown origin" ;;
+        *) warn "scores are not submitted" ;;
       esac
       ;;
-    *_src:github) echo "the newest commit of the branch on GitHub" ;;
+    *_src:github) echo "the newest commit" ;;
     *_src:locked) echo "the commit in the launcher's flake.lock" ;;
-    *_src:branch:*) echo "a branch of a local clone, as committed" ;;
-    *_src:tree:*) echo "a local clone with its uncommitted changes" ;;
-    *_src:"<branch>") echo "a branch of a local clone…" ;;
-    *_src:"<tree>") echo "the working tree of a local clone…" ;;
-    *_src:ref:*) echo "a flake ref, as typed" ;;
-    *_src:"<ref>") echo "a flake ref, typed…" ;;
-    mesa:*) echo "osu's own Mesa with the fixes below; the rest of the desktop keeps the system's Mesa" ;;
-    mesa_trim:*) echo "apply patch to fix microstutters on AMD GPUs with direct scanout" ;;
-    mesa_scanout:*) echo "apply patch to fix broken direct scanout on Wayland (specific to some Ryzen 7000/9000 iGPUs)" ;;
-    device:skip) echo "osu's output device setting stays as it is" ;;
+    *_src:"<branch>") echo "of a local clone, as committed" ;;
+    *_src:"<tree>") echo "a local clone with its uncommitted changes" ;;
+    *_src:"<ref>") echo "for example github:owner/repo/branch" ;;
+    prefix:"<cmd>") echo "for example mangohud" ;;
+    device:skip) ;;
     device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
-    cardprofile:current) echo "the one which the card has when osu starts${PROFILE_NOW:+ (now: ${PROFILE_DESC[$PROFILE_NOW]:-$PROFILE_NOW})}" ;;
+    cardprofile:current) [ -z "$PROFILE_NOW" ] || echo "now: ${PROFILE_DESC[$PROFILE_NOW]:-$PROFILE_NOW}" ;;
     cardprofile:*)
-      v="${v#name:}"
-      case "${PROFILE_AVAILABLE[$v]:-missing}" in
+      case "${PROFILE_AVAILABLE[${v#name:}]:-missing}" in
         missing) warn "this card has no such profile" ;;
         no) warn "nothing is plugged in for this profile" ;;
-        *) if [ "$v" = "$PROFILE_NOW" ]; then echo "$v, on now"; else echo "$v"; fi ;;
+        *) [ "${v#name:}" != "$PROFILE_NOW" ] || echo "on now" ;;
       esac
       ;;
-    volume:desktop) echo "the card keeps the volume of the desktop from before osu starts" ;;
-    volume:*) echo "$(volume_db "$v") dB, as loud as $v% on the desktop" ;;
-    rate:unset) echo "osu's default" ;;
+    volume:desktop) echo "as before osu starts" ;;
+    volume:*) echo "$(volume_db "$v") dB" ;;
     rate:*)
-      local plays=0
+      [ "$v" != unset ] || v="$DEFAULT_RATE" out="osu default"
       card_plays "$v" || plays=$?
       case "$plays" in
-        0) good "the card supports this sample rate" ;;
-        1) warn "the card does not support this sample rate (it supports $(card_rates_text))" ;;
-        *) echo ;;
+        0) echo "${out:+$out · }$(good supported)" ;;
+        1) echo "${out:+$out · }$(warn "not supported by the card")" ;;
+        *) echo "$out" ;;
       esac
       ;;
-    period:unset) echo "osu's default" ;;
-    period:*) echo "$(ms "$v" "$(rate)") at $(rate) Hz" ;;
-    periods:*)
-      local p="${VAL[period]}"
-      is_number "$p" || p=$(($(rate) * DEFAULT_PERIOD_MS / 1000))
-      frames $((v * p))
-      ;;
-    video:wayland) echo "osu talks to the compositor directly" ;;
-    video:x11) echo "through Xwayland; the patched Mesa and frame pacing do not apply" ;;
+    period:unset) echo "osu default" ;;
+    period:*) echo "$v frames" ;;
+    periods:*) echo "$v periods" ;;
     # Input arrives at a random time, so it waits half a frame on average for the next one.
-    update:unset) echo "osu's default: $(describe update "$DEFAULT_UPDATE_RATE")" ;;
-    update:*) echo "input waits $(ms 1 $((v * 2))) on average, $(ms 1 "$v") at most" ;;
+    update:unset) echo "$(fact update "$DEFAULT_UPDATE_RATE") · osu default" ;;
+    update:*) echo "input waits $(ms 1 $((v * 2))) on average" ;;
+    slots:1) echo "recommended" ;;
+    slots:*) echo "up to $v× the monitor's Hz" ;;
     keydelay:0) echo "register clicks at once" ;;
     keydelay:1) echo "about like stable at 480 fps" ;;
     keydelay:4) echo "about like stable at 120 fps" ;;
     keydelay:8) echo "about like stable with VSync at 60 Hz" ;;
-    keydelay:*) echo "register clicks $v ms late" ;;
-    pacing:*) echo "a better VSync: latency like at 1000 fps or more, with only a few even frames per refresh" ;;
-    slots:1) echo "limit FPS to monitor Hz; recommended to leave at 1; increase only if frames drop" ;;
-    slots:*) echo "limit FPS to at most $v times monitor Hz (NOTE: values >1 not recommended unless frames are dropping)" ;;
-    fresh:1) echo "run a game update right before each shown frame" ;;
-    fresh:*) echo "run game updates on their own timer only" ;;
-    deadline:1)
-      if [ "$COMPOSITOR_DEADLINE" = unknown ]; then
-        echo "use the compositor's deadline when it reports one"
-      else
-        deadline_support_text
-      fi
+  esac
+}
+
+# describe ID V: what else to know about the choice V, below the list. Empty if there is nothing.
+describe() {
+  local id="$1" v="$2"
+  [ "$v" != "<typed>" ] || return 0
+  case "$id:$v" in
+    osu:source) echo "Latency patches from $(label osu_src "${VAL[osu_src]}") and $(label fw_src "${VAL[fw_src]}"), built from source. Unofficial, so no pp." ;;
+    osu:release) echo "ppy's build, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub")." ;;
+    osu:path) [ "$(path_kind)" = missing ] || path_osu ;;
+    device:skip) echo "osu's output device setting stays as it is." ;;
+    volume:desktop) echo "The card keeps the volume which the desktop had before osu starts." ;;
+    volume:*) echo "As loud as $v% on the desktop." ;;
+    rate:*)
+      [ "$v" != unset ] || v="$DEFAULT_RATE"
+      card_plays "$v" || [ $? = 2 ] || echo "The card supports $(card_rates_text)."
       ;;
-    deadline:*) echo "find the deadline from late frames" ;;
-    framelog:1) echo "write the times of each frame to $(tilde "$FRAME_LOG") (about 100 MB per hour at 180 Hz)" ;;
-    framelog:*) echo "write no frame log" ;;
-    gamemode:1) echo "start osu with gamemoderun" ;;
-    gamemode:*) echo "start osu without it" ;;
-    prefix:none) echo "start osu without a command before it" ;;
-    prefix:cmd:*) echo "start osu as: ${v#cmd:} … osu!" ;;
-    prefix:"<cmd>") echo "a command, typed…" ;;
+    slots:[2-9]) echo "Only useful if frames drop." ;;
+    prefix:cmd:*) echo "Starts osu as: ${v#cmd:} … osu!" ;;
   esac
 }
 
@@ -786,9 +773,8 @@ choices() {
     mesa) printf '%s\n' off on ;;
     video) printf '%s\n' wayland x11 ;;
     device)
-      printf '%s\n' "${DEVICE_KEYS[@]}"
+      printf '%s\n' skip "${DEVICE_KEYS[@]}"
       check device "${VAL[device]}" || echo "${VAL[device]}"
-      echo skip
       ;;
     pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
     cardprofile)
@@ -797,7 +783,6 @@ choices() {
       [ "${VAL[$id]}" = current ] || [ -n "${PROFILE_AVAILABLE[${VAL[$id]#name:}]+x}" ] || echo "${VAL[$id]}"
       ;;
     volume)
-      # Right makes it louder. A typed-in value takes its place among the others.
       echo desktop
       { printf '%s\n' 10 20 30 40 50 60 70 80 90 100; [ "${VAL[volume]}" = desktop ] || echo "${VAL[volume]}"; } | sort -n -u
       ;;
@@ -811,8 +796,7 @@ choices() {
     rate) default=$DEFAULT_RATE values=(192000 96000 48000) ;;
     period) default=$(($(rate) * DEFAULT_PERIOD_MS / 1000)) values=(8 16 32 64 128 256 512 1024) ;;
     periods)
-      printf '%s\n' 2 3 4
-      [[ ${VAL[periods]} == [234] ]] || echo "${VAL[periods]}"
+      printf '%s\n' 2 3 4 "${VAL[periods]}" | sort -n -u
       return
       ;;
     update) default=$DEFAULT_UPDATE_RATE values=(2000 1500) ;;
@@ -832,8 +816,8 @@ choices() {
     if [ -z "$v" ] || ! check "$id" "$v"; then continue; fi
     r="$(rank "$id" "$v")"
     [ "$v" = "$default" ] || [ "$v" = "$current" ] || [ "$r" -gt "$default_rank" ] || continue
-    printf '%s %s\n' "$r" "$v"
-  done | sort -k1,1nr -k2,2n -u | while read -r _ v; do
+    echo "$v"
+  done | sort -n -u | while read -r v; do
     if [ "$v" = "$default" ]; then echo unset; else echo "$v"; fi
   done
 }
@@ -1053,6 +1037,7 @@ value_color() {
 }
 
 MENU_LINES=0
+MENU_DIGITS="" # whether menu returns for digits and Backspace, with the KEY
 TTY_STATE="" # the settings of the terminal before the menu
 
 # Clears the menu on the terminal, for other output.
@@ -1071,7 +1056,7 @@ gum() {
 # A list on the terminal, like gum choose, which also tells left, right and
 # Del apart (gum has no such keys).
 # menu HINT HEADER AT LABEL KEY [LABEL KEY]... -> PICKED (the key of the row)
-# and ACTION (enter, left, right, del or undo; or refresh, when the function MENU_POLL,
+# and ACTION (enter, left, right, del, undo, or digit with MENU_DIGITS set; or refresh, when the function MENU_POLL,
 # called while no key is pressed, succeeds). The cursor starts on the row with
 # key AT; rows with the key "section" are headings. Fails on Esc and Ctrl+Q, with
 # ACTION esc or quit.
@@ -1113,7 +1098,7 @@ wrap() {
 declare -A MENU_ABOUT=()
 menu() {
   local hint="$1" header="$2" at="$3" labels=() keys=() hl=() i n cur=0 low top=0 rows height
-  local cols out lines step label about=() space
+  local cols out lines step label lead about=() space
   local first_column=$'^((\e\\[[0-9;]*m|│| )*)([^ ]*( [^ ]+)*)(.*)$'
   shift 3
   while [ "$#" -ge 2 ]; do
@@ -1155,8 +1140,14 @@ menu() {
         label="${labels[i]}"
         # Only the first column gets the highlight. Two spaces end it.
         [[ $label =~ $first_column ]]
-        step="${BASH_REMATCH[3]}"
-        out+=$'\e[2K\e[38;5;212m›\e[0m '"${BASH_REMATCH[1]}"$'\e[38;5;212m'"${step//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
+        step="${BASH_REMATCH[3]}" lead="${BASH_REMATCH[1]}" out+=$'\e[2K'
+        # In a list far to the right, the mark is next to the choice.
+        if [[ $lead == *"      " ]]; then
+          out+="  ${lead%  }"$'\e[38;5;212m› '
+        else
+          out+=$'\e[38;5;212m›\e[0m '"$lead"
+        fi
+        out+=$'\e[38;5;212m'"${step//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
         # A row which is not used stays dim.
         [[ $label != $'\e[2m'* ]] || out+=$'\e[2m'
         out+="${BASH_REMATCH[5]}"$'\e[0m\n'
@@ -1196,6 +1187,11 @@ menu() {
       down | j) cur=$(((cur + 1) % n)) step=1 ;;
       home | pgup) cur=0 step=1 ;;
       end | pgdn) cur=$((n - 1)) step=-1 ;;
+      [0-9] | $'\x7f' | $'\b')
+        [ -n "$MENU_DIGITS" ] || continue
+        PICKED="${keys[cur]}" ACTION=digit
+        return 0
+        ;;
       enter | left | right | del | h | l | esc | quit | u)
         case "$KEY" in h) KEY=left ;; l) KEY=right ;; u) KEY=undo ;; esac
         PICKED="${keys[cur]}" ACTION="$KEY"
@@ -1275,35 +1271,52 @@ choose() {
   return 1
 }
 
-# Lines "<label>  <description>", labels padded to one width: lines_for ID KEY... -> LINES_OUT.
+# The name of the choice V of ID in the list.
+choice_name() {
+  local name
+  case "$1:$2" in
+    *_src:"<branch>") echo "branch…" ;;
+    *_src:"<tree>") echo "working tree…" ;;
+    *_src:"<ref>") echo "flake ref…" ;;
+    prefix:"<cmd>") echo "command…" ;;
+    *:"<typed>") echo "${TYPED:-other}${TYPED:+▏}" ;;
+    period:[0-9]* | periods:*)
+      # The number of frames or periods is in the next column.
+      name="$(label "$1" "$2")"
+      echo "${name% (*}"
+      ;;
+    *) label "$1" "$2" ;;
+  esac
+}
+
+# Lines "<name>  <fact>", names padded to one width: lines_for ID KEY... -> LINES_OUT.
 lines_for() {
-  local id="$1" k width=0 est mark ESTIMATE_PART
+  local id="$1" k width=0 est mark text names=() i=0 ESTIMATE_PART
   ESTIMATE_PART="$(part_of "$1")"
   shift
   for k in "$@"; do
-    [[ $k == "<"* ]] && continue
-    k="$(label "$id" "$k")"
-    [ "${#k}" -le "$width" ] || width="${#k}"
+    names+=("$(choice_name "$id" "$k")")
+    [ "${#names[-1]}" -le "$width" ] || width="${#names[-1]}"
   done
   LINES_OUT=()
   for k in "$@"; do
-    if [[ $k == "<"* ]]; then
-      LINES_OUT+=("  $(describe "$id" "$k")")
-    else
-      # Radio buttons: the current value is the filled one.
-      if [ "$k" = "${VAL[$id]}" ]; then mark="◉ "; else mark="○ "; fi
-      LINES_OUT+=("$(printf "%s%-*s  %s" "$mark" "$width" "$(label "$id" "$k")" "$GRAY$(describe "$id" "$k")"$'\e[0m')")
-      [[ $ESTIMATED_IDS == *" $id "* ]] || continue
-      # osu from PATH builds nothing.
-      [ "$id:$k" != osu:path ] || continue
+    # Radio buttons: the current value is the filled one.
+    mark="$GRAY○"$'\e[0m '
+    [ "$k" != "${VAL[$id]}" ] || mark="◉ "
+    [[ $k != "<"* ]] || mark="  "
+    if [ "$k" = "<typed>" ]; then text="type a number, ${RANGE[$id]/../ to }"; else text="$(fact "$id" "$k")"; fi
+    if [[ $ESTIMATED_IDS == *" $id "* ]] && [ "$id:$k" != osu:path ]; then
       est=""
       if estimate_running "$id" "$k"; then
         est="checking…"
       elif est="$(estimate_of "$id" "$k")"; then
         est="$(pretty_estimate "$est")"
       fi
-      [ -z "$est" ] || LINES_OUT[-1]+="  [$est]"
+      [ -z "$est" ] || text+="${text:+$GRAY · }$est"
     fi
+    # Padded by characters: printf pads by bytes.
+    LINES_OUT+=("$mark${names[i]}$(printf "%*s" "$((width - ${#names[i]}))" "")  $GRAY$text"$'\e[0m')
+    i=$((i + 1))
   done
 }
 
@@ -1338,9 +1351,11 @@ ask_branch() {
 
 # The setting whose choices show below its row, and those choices.
 OPEN="" OPEN_KEYS=()
+# The digits typed into that list.
+TYPED=""
 
-# Shows the choices of ID in the menu, with the cursor on the current one. With only two, takes the
-# other one.
+# Shows the choices of ID in the menu, with the cursor on the current one. A setting which is on
+# or off switches instead.
 open_choices() {
   local id="$1" k
   if lock "$id" >/dev/null; then
@@ -1350,25 +1365,29 @@ open_choices() {
   [ "$id" != cardprofile ] || PROFILES_OF=""
   update_card_profiles
   mapfile -t OPEN_KEYS < <(choices "$id")
-  if [ "${#OPEN_KEYS[@]}" = 2 ] && [ -z "${RANGE[$id]:-}" ] && [[ ${OPEN_KEYS[*]} != *"<"* ]]; then
-    cycle "$id" 1
-    return
-  fi
+  case "${OPEN_KEYS[*]}" in
+    "1 0" | "off on" | "wayland x11")
+      cycle "$id" 1
+      return
+      ;;
+  esac
+  [ -z "${RANGE[$id]:-}" ] || OPEN_KEYS+=("<typed>")
   [[ $ESTIMATED_IDS != *" $id "* ]] || estimate_choices "$id" "${OPEN_KEYS[@]}"
-  OPEN="$id" at="choice:${OPEN_KEYS[0]:-}"
+  OPEN="$id" TYPED="" at="choice:${OPEN_KEYS[0]:-}"
   for k in "${OPEN_KEYS[@]}"; do [ "$k" != "${VAL[$id]}" ] || at="choice:$k"; done
 }
 
-# Adds the choices of the open setting to the args of main_menu.
+# Adds the choices of the open setting to the args of main_menu, below its value.
 choice_rows() {
-  local i
+  local i k text
   lines_for "$OPEN" "${OPEN_KEYS[@]}"
   for i in "${!OPEN_KEYS[@]}"; do
-    args+=("$RAIL    ${LINES_OUT[i]}" "choice:${OPEN_KEYS[i]}")
-    MENU_ABOUT["choice:${OPEN_KEYS[i]}"]="$GRAY${HELP[$OPEN]}"
+    k="${OPEN_KEYS[i]}"
+    args+=("$RAIL$(printf "%22s" "")${LINES_OUT[i]}" "choice:$k")
+    text="$(describe "$OPEN" "$k")"
+    if [ "$k" = "<typed>" ] && [ -n "$TYPED" ] && check "$OPEN" "$TYPED"; then text="$(label "$OPEN" "$TYPED")"; fi
+    MENU_ABOUT["choice:$k"]="${text:+$text$'\n\n'}$GRAY${HELP[$OPEN]}"
   done
-  [ -z "${RANGE[$OPEN]:-}" ] || args+=("$RAIL      type a value (${RANGE[$OPEN]})" "choice:<typed>")
-  MENU_ABOUT["choice:<typed>"]="$GRAY${HELP[$OPEN]}"
 }
 
 # Sets ID to one of its choices, and asks for what it needs. Fails if the old value stays.
@@ -1376,12 +1395,11 @@ pick_choice() {
   local id="$1" typed what path kind PICKED="$2"
   case "$id:$PICKED" in
     *:"<typed>")
-      typed="$(gum input --header="${TITLE[$id]} (${RANGE[$id]})" --value="${VAL[$id]/#unset/}")" || return 1
-      if ! check "$id" "$typed"; then
-        STATUS="\"$typed\" is not a ${WHAT[$id]} in ${RANGE[$id]}"
+      if [ -z "$TYPED" ] || ! check "$id" "$TYPED"; then
+        STATUS="${TITLE[$id]}: type a number, ${RANGE[$id]/../ to }"
         return 1
       fi
-      PICKED="$typed"
+      PICKED="$TYPED"
       ;;
     *_src:"<ref>")
       typed="${VAL[$id]#ref:}"
@@ -1458,12 +1476,14 @@ cycle() {
   mapfile -t keys < <(choices "$id")
   for k in "${keys[@]}"; do [[ $k == "<"* ]] || list+=("$k"); done
   [ "${#list[@]}" -gt 0 ] || return 0
-  [ "${list[-1]}" != unset ] || step=$((-step))
   for i in "${!list[@]}"; do [ "${list[i]}" != "${VAL[$id]}" ] || cur="$i"; done
   if [ "$cur" -lt 0 ]; then
     i=0
   else
-    i=$(((cur + step + ${#list[@]}) % ${#list[@]}))
+    i=$((cur + step))
+    # Numbers stop at the smallest and the largest one. The others go around.
+    [ -n "${RANGE[$id]:-}" ] || i=$(((i + ${#list[@]}) % ${#list[@]}))
+    [ "$i" -ge 0 ] && [ "$i" -lt "${#list[@]}" ] || return 0
   fi
   set_pick "$id" "${list[i]}"
 }
@@ -1562,6 +1582,14 @@ summary() {
 # The line along an open group.
 RAIL=$'\e[38;5;240m│\e[0m '
 
+# The value of the last launch. With all values of then, as the ms of some depend on other settings.
+saved_label() {
+  local id
+  local -A VAL=()
+  for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}"; done
+  if visible "$1"; then label "$1" "${VAL[$1]}"; else echo "not used"; fi
+}
+
 # Adds the rows for the settings of PAGE to the args of main_menu.
 page_rows() {
   local page="$1" section id line value problem title text
@@ -1570,8 +1598,12 @@ page_rows() {
     # A greyed-out row has no value to show: its setting is not used.
     if visible "$id"; then value="$(label "$id" "${VAL[$id]}")"; else value="—"; fi
     ! visible "$id" || value="$(value_color "$id" "${VAL[$id]}")$value"$'\e[0m'
-    # A value changed since the last launch gets a yellow dot after it.
-    [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || value+=" "$'\e[33m●\e[0m'
+    # After it, the value of the last launch, if it was another one.
+    if visible "$id"; then
+      [ "${VAL[$id]}" != unset ] || value+="$GRAY · osu default"$'\e[0m'
+      [ "$id" != device ] || [ -z "${DEVICE_NAME[${VAL[$id]}]:-}" ] || value+="$GRAY · ${DEVICE_NAME[${VAL[$id]}]}"$'\e[0m'
+      [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || value+="  "$'\e[33m'"was $(saved_label "$id")"$'\e[0m'
+    fi
     # Padded by characters: printf pads by bytes.
     title="${ROW_TITLE[$id]:-${TITLE[$id]}}"
     title="$RAIL$title$(printf "%*s" "$((23 - ${#title}))" "")"
@@ -1674,7 +1706,8 @@ main_menu() {
     MENU_POLL=estimate_poll
     hint="↑↓ move • enter open"
     [ -z "$page" ] || hint="↑↓ move • ←→ change • enter open • esc close"
-    [ -z "$OPEN" ] || hint="↑↓ move • enter pick • esc close"
+    MENU_DIGITS="${OPEN:+${RANGE[${OPEN:-none}]:-}}"
+    [ -z "$OPEN" ] || hint="↑↓ move • enter pick${MENU_DIGITS:+ • 0-9 type a number} • esc close"
     [ "$changed" = 0 ] || hint+=" • u undo"
     hint+=" • ctrl+q quit"
     # Keys pressed before the first frame, such as Enter while nix still downloads the launcher,
@@ -1686,7 +1719,7 @@ main_menu() {
     menu "$hint" "$header" "$at" "${args[@]}" || {
       MENU_POLL=""
       at="$PICKED"
-      MENU_ABOUT=()
+      MENU_ABOUT=() MENU_DIGITS=""
       # Esc is easy to press once too often on the way back from a list.
       if [ "$ACTION" != quit ] && [ -n "$OPEN" ]; then
         at="$OPEN" OPEN=""
@@ -1702,7 +1735,7 @@ main_menu() {
       rm -f "$errors"
       return 1
     }
-    MENU_POLL="" MENU_ABOUT=()
+    MENU_POLL="" MENU_ABOUT=() MENU_DIGITS=""
     at="$PICKED"
     case "$ACTION:$PICKED" in
       enter:launch | enter:launch_live)
@@ -1724,6 +1757,10 @@ main_menu() {
       enter:profile) OPEN="" && profile_menu ;;
       "enter:page:$page" | "left:page:$page") page="" OPEN="" ;;
       enter:page:* | right:page:*) page="${PICKED#page:}" OPEN="" ;;
+      digit:*)
+        at="choice:<typed>"
+        if [[ $KEY == [0-9] ]]; then TYPED="${TYPED:0:5}$KEY"; else TYPED="${TYPED%?}"; fi
+        ;;
       enter:choice:*) if pick_choice "$OPEN" "${PICKED#choice:}"; then at="$OPEN" OPEN=""; fi ;;
       left:choice:*) at="$OPEN" OPEN="" ;;
       right:choice:*) ;;
@@ -1891,8 +1928,8 @@ build_args() {
 # Nix knows download sizes, but not the sizes of what it builds: those get rough
 # build times instead. Kept per combination of build picks for the session.
 declare -A ESTIMATE=()
-# The build rows whose pickers show the estimate of each choice.
-ESTIMATED_IDS=" osu mesa mesa_trim mesa_scanout "
+# The build rows whose lists show the estimate of each choice.
+ESTIMATED_IDS=" osu "
 
 # The key of the build picks in ESTIMATE, with ID set to VALUE if given.
 build_key() {
