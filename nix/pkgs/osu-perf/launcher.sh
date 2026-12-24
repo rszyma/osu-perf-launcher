@@ -147,7 +147,17 @@ declare -A WHAT=(
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
 declare -A ROW_TITLE=([cardprofile]="├ Card profile" [volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
-  [fresh]="├ Fresh input" [deadline]="├ Compositor deadline" [framelog]="└ Frame log")
+  [fresh]="├ Fresh input" [deadline]="└ Compositor deadline")
+# The pages of the screen, in the order of its rows, and the settings on each.
+PAGES=(game graphics sound input extras)
+declare -A PAGE_TITLE=([game]="osu!" [graphics]="Graphics" [sound]="Sound" [input]="Frames and input" [extras]="Extras")
+declare -A PAGE_IDS=(
+  [game]="osu osu_src fw_src"
+  [graphics]="video mesa mesa_trim mesa_scanout"
+  [sound]="device cardprofile volume rate period periods"
+  [input]="pacing slots fresh deadline update keydelay"
+  [extras]="gamemode framelog prefix"
+)
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
 # fixes the periods (see load).
 declare -A ENV_VAR=(
@@ -1033,7 +1043,7 @@ GRAY=$'\e[38;5;247m'
 value_color() {
   case "$1:$2" in
     *:unset | *:none | *:off | device:skip | cardprofile:current | volume:desktop | keydelay:0 | \
-      *_src:github | video:wayland | slots:1 | periods:2) printf '\e[38;5;246m' ;;
+      *_src:github | *_src:locked | video:wayland | slots:1 | periods:2) printf '\e[38;5;246m' ;;
     mesa:on | pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) printf '\e[38;5;114m' ;;
     pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) printf '\e[38;5;246m' ;;
     *) printf '\e[38;5;117m' ;;
@@ -1421,10 +1431,80 @@ deadline_support_text() {
   esac
 }
 
-# Shows all settings until the user picks Launch; fails on Ctrl+Q.
+# row_warning ID: what to know about the pick, next to its row.
+row_warning() {
+  warning "$1"
+  # alsaforce forces these on whichever device osu opens. Through PipeWire they only size
+  # osu's connection to it, and PipeWire's quantum and buffer add their latency on top.
+  if [ "${VAL[device]}" = skip ] && [[ " rate period periods " == *" $1 "* ]] && is_number "${VAL[$1]}" && visible "$1"; then
+    warn "pick a card as the ALSA device: with osu's Default output, PipeWire adds its own latency"
+  fi
+}
+
+# summary PAGE: the picks on the page in one line. What has its usual value shows only where the
+# line is empty without it.
+summary() {
+  local out="" id frames
+  item() { out+="${out:+$GRAY · }$1$2"$'\e[0m'; }
+  picked() { item "$(value_color "$1" "${VAL[$1]}")" "${2:-$(label "$1" "${VAL[$1]}")}"; }
+  case "$1" in
+    game)
+      picked osu
+      for id in osu_src fw_src; do
+        ! visible "$id" || [[ ${VAL[$id]} == github || ${VAL[$id]} == locked ]] || picked "$id"
+      done
+      ;;
+    graphics)
+      picked video
+      if visible mesa && [ "${VAL[mesa]}" = off ]; then
+        picked mesa "system Mesa"
+      elif visible mesa; then
+        picked mesa "patched Mesa"
+        [ "${VAL[mesa_trim]}" = 0 ] || picked mesa_trim "stutter fix"
+        [ "${VAL[mesa_scanout]}" = 0 ] || picked mesa_scanout "direct scanout fix"
+      fi
+      ;;
+    sound)
+      picked device
+      for id in cardprofile:current volume:desktop rate:unset; do
+        ! visible "${id%%:*}" || [ "${VAL[${id%%:*}]}" = "${id#*:}" ] || picked "${id%%:*}"
+      done
+      if is_number "${VAL[period]}"; then
+        frames="${ALSAFORCE_BUFFER:-$((VAL[period] * VAL[periods]))}"
+        picked period "$(ms "$frames" "$(rate)") buffer"
+      fi
+      ;;
+    input)
+      if ! visible update; then
+        item "$GRAY" "$(unused_because update)"
+      else
+        if ! visible pacing || [ "${VAL[pacing]}" = 0 ]; then
+          item "$GRAY" "no frame pacing"
+        else
+          picked pacing "frame pacing"
+          [ "${VAL[slots]}" = 1 ] || picked slots "${VAL[slots]} frames per refresh"
+          [ "${VAL[fresh]}" = 1 ] || picked fresh "no fresh input"
+          [ "${VAL[deadline]}" = 1 ] || picked deadline "no compositor deadline"
+        fi
+        [ "${VAL[update]}" = unset ] || picked update "$(label update "${VAL[update]}") updates"
+        [ "${VAL[keydelay]}" = 0 ] || picked keydelay "$(label keydelay "${VAL[keydelay]}") click delay"
+      fi
+      ;;
+    extras)
+      ! visible gamemode || [ "${VAL[gamemode]}" = 0 ] || picked gamemode gamemode
+      ! visible framelog || [ "${VAL[framelog]}" = 0 ] || picked framelog "frame log"
+      [ "${VAL[prefix]}" = none ] || picked prefix
+      [ -n "$out" ] || item "$GRAY" "none on"
+      ;;
+  esac
+  printf '%s' "$out"
+}
+
+# Shows the main screen, with a page for each group of settings, until the user picks Launch;
+# fails on Ctrl+Q.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local quitting=0 id other section=() args=() width=0 line header problem at=launch value padded pad changed hint title
+  local quitting=0 page="" id other section=() args=() width=0 cols line header problem at=launch value padded pad changed hint title
   local -A COLUMN=()
   local errors
   # Output between two frames would move the screen down: errors of building
@@ -1440,38 +1520,58 @@ main_menu() {
     update_card_profiles
     changed=0
     args=()
-    # The profile row, above the sections.
-    line="$(printf "%-21s %s  %s" Profile $'\e[38;5;117m'"$PROFILE"$'\e[0m' "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
-    args+=("$line" profile)
-    for id in "${IDS[@]}"; do
-      # Each section gets its own width, so long clone paths do not push the runtime values aside.
-      case "$id" in
-        "${BUILD_IDS[0]}") args+=("" section $'\e[1m── Build ──\e[0m' section) section=("${BUILD_IDS[@]}") ;;
-        "${RUNTIME_IDS[0]}") args+=("" section $'\e[1m── Runtime ──\e[0m' section) section=("${RUNTIME_IDS[@]}") ;;
-      esac
-      # The values column fits every choice of its section, so it does not move when a value
-      # changes; it only grows for a longer value typed or picked.
-      if [ "$id" = "${BUILD_IDS[0]}" ] || [ "$id" = "${RUNTIME_IDS[0]}" ]; then
-        if [ -z "${COLUMN[$id]:-}" ]; then
-          width=0
-          for other in "${section[@]}"; do
-            while IFS= read -r line; do
-              [[ $line != "<"* ]] || continue
-              line="$(label "$other" "$line")"
-              [ "${#line}" -le "$width" ] || width="${#line}"
-            done < <(choices "$other")
-          done
-          COLUMN[$id]="$width"
-        fi
-        width="${COLUMN[$id]}"
-        for other in "${section[@]}"; do
-          line="$(label "$other" "${VAL[$other]}")"
-          [ "${#line}" -le "$width" ] || width="${#line}"
+    for id in "${IDS[@]}"; do [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || changed=1; done
+    if [ -z "$page" ]; then
+      line="$(printf "%-21s %s  %s" Profile $'\e[38;5;117m'"$PROFILE"$'\e[0m' "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
+      args+=("$line" profile "" section)
+      for other in "${PAGES[@]}"; do
+        title="${PAGE_TITLE[$other]}" pad=$((22 - ${#title}))
+        problem=""
+        read -r -a section <<<"${PAGE_IDS[$other]}"
+        for id in "${section[@]}"; do
+          if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
+            title+=" "$'\e[33m●\e[0m' pad=$((pad - 2))
+            break
+          fi
         done
-        # Flake refs and clone paths are long: past this, a value pushes only its own row.
-        [ "$width" -le 22 ] || width=22
-        COLUMN[$id]="$width"
+        line="$title$(printf "%*s" "$pad" "")$(summary "$other")"
+        for id in "${section[@]}"; do
+          visible "$id" || continue
+          problem="$(row_warning "$id")"
+          # Only what is wrong: the page also tells what works.
+          [[ $problem != *⚠* ]] || break
+          problem=""
+        done
+        args+=("$line${problem:+  $problem}" "page:$other")
+      done 2>>"$errors"
+      section=()
+    else
+      read -r -a section <<<"${PAGE_IDS[$page]}"
+      # The values column fits every choice of its page, so it does not move when a value
+      # changes; it only grows for a longer value typed or picked.
+      if [ -z "${COLUMN[$page]:-}" ]; then
+        width=0
+        for other in "${section[@]}"; do
+          while IFS= read -r line; do
+            [[ $line != "<"* ]] || continue
+            line="$(label "$other" "$line")"
+            [ "${#line}" -le "$width" ] || width="${#line}"
+          done < <(choices "$other")
+        done
+        COLUMN[$page]="$width"
       fi
+      width="${COLUMN[$page]}"
+      for other in "${section[@]}"; do
+        line="$(label "$other" "${VAL[$other]}")"
+        [ "${#line}" -le "$width" ] || width="${#line}"
+      done
+      # Flake refs and clone paths are long: past this, a value pushes only its own row.
+      read -r _ cols < <(stty size 2>/dev/null || echo "24 80")
+      if [ "$cols" -ge 120 ]; then cols=36; else cols=22; fi
+      [ "$width" -le "$cols" ] || width="$cols"
+      COLUMN[$page]="$width"
+    fi
+    for id in "${section[@]}"; do
       # A greyed-out row has no value to show: its setting is not used.
       if visible "$id"; then value="$(label "$id" "${VAL[$id]}")"; else value="—"; fi
       # Pads by characters: printf pads by bytes, and "—" is three.
@@ -1481,7 +1581,7 @@ main_menu() {
       ! visible "$id" || padded="$(value_color "$id" "${VAL[$id]}")$padded"$'\e[0m'
       # A value changed since the last save gets a yellow dot after it.
       if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
-        padded+=" "$'\e[33m●\e[0m' changed=1
+        padded+=" "$'\e[33m●\e[0m'
       else
         padded+="  "
       fi
@@ -1495,20 +1595,19 @@ main_menu() {
         continue
       fi
       line="$title $padded  $GRAY$(about "$id")"$'\e[0m'
-      problem="$(warning "$id")"
+      problem="$(row_warning "$id")"
       [ -z "$problem" ] || line+="  $problem"
       if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
-      # alsaforce forces these on whichever device osu opens. Through PipeWire they only size
-      # osu's connection to it, and PipeWire's quantum and buffer add their latency on top.
-      if [ "${VAL[device]}" = skip ] && [[ " rate period periods " == *" $id "* ]] && is_number "${VAL[$id]}"; then
-        line+="  $(warn "pick a card as the ALSA device: with osu's Default output, PipeWire adds its own latency")"
-      fi
       args+=("$line" "$id")
     done 2>>"$errors"
     # Only names here: the heading tells what has to be built for each way to launch, and only the
     # row with the cursor says what it does.
-    args+=("" section $'\e[1m── Play ──\e[0m  '"$LAUNCH_TEXT" section)
-    args+=($'\e[38;5;114m▶\e[0m Launch' launch $'\e[38;5;114m▶\e[0m Launch with live view' launch_live "" section)
+    if [ -z "$page" ]; then
+      args+=("" section $'\e[1m── Play ──\e[0m  '"$LAUNCH_TEXT" section)
+      args+=($'\e[38;5;114m▶\e[0m Launch' launch $'\e[38;5;114m▶\e[0m Launch with live view' launch_live "" section)
+    else
+      args+=("" section "← Back" back)
+    fi
     MENU_HELP=(
       [launch]="starts osu"
       [launch_live]="starts osu and shows here what makes it stutter"
@@ -1518,19 +1617,23 @@ main_menu() {
     if [ "$changed" = 1 ]; then
       MENU_HELP[launch]+=", without saving the changes"
       MENU_HELP[launch_live]+=", without saving the changes"
-      args+=($'\e[33m  Save changes\e[0m' save)
+      [ -n "$page" ] || args+=($'\e[33m  Save changes\e[0m' save)
     else
       MENU_HELP[save]="nothing changed"
-      args+=($'\e[2m  Save changes\e[0m' save)
+      [ -n "$page" ] || args+=($'\e[2m  Save changes\e[0m' save)
     fi
-    args+=("  Doctor" doctor)
+    [ -n "$page" ] || args+=("  Doctor" doctor)
     if [ -s "$errors" ]; then
       STATUS="$(warn "$(head -n 1 "$errors")")"
       : >"$errors"
     fi
     # The header keeps its height, so the rows do not move: the legend and the
     # status line are blank when there is nothing to show.
-    header="osu-perf: Enter changes a setting or launches osu. Ctrl+Q quits."
+    if [ -n "$page" ]; then
+      header="osu-perf › ${PAGE_TITLE[$page]}: Enter lists the choices, Esc goes back."
+    else
+      header="osu-perf: Enter opens a group of settings or launches osu. Ctrl+Q quits."
+    fi
     if [ "$changed" = 1 ]; then
       header+=$'\n\e[33m●\e[0m\e[38;5;99m changed and not saved yet: s saves, u undoes.'
     else
@@ -1539,15 +1642,20 @@ main_menu() {
     header+=$'\n'"${STATUS//$'\n'/; }"
     STATUS=""
     MENU_POLL=estimate_poll
-    hint="↑↓ move • ←→ change • enter pick • ctrl+q quit"
-    [ "$changed" = 0 ] || hint="↑↓ move • ←→ change • enter pick • s save • u undo • ctrl+q quit"
+    hint="↑↓ move • enter open"
+    [ -z "$page" ] || hint="↑↓ move • ←→ change • enter pick • esc back"
+    [ "$changed" = 0 ] || hint+=" • s save • u undo"
+    hint+=" • ctrl+q quit"
     menu "$hint" "$header" "$at" "${args[@]}" || {
       MENU_POLL=""
       # Moving the cursor in between makes it a new first press.
       [ "$PICKED" = "$at" ] || quitting=0
       at="$PICKED"
       # Esc is easy to press once too often on the way back from a list.
-      if [ "$ACTION" != quit ]; then
+      if [ "$ACTION" != quit ] && [ -n "$page" ]; then
+        at="page:$page" page="" quitting=0
+        continue
+      elif [ "$ACTION" != quit ]; then
         STATUS="Ctrl+Q quits" quitting=0
         continue
       elif [ "$changed" = 1 ] && [ "$quitting" = 0 ]; then
@@ -1579,12 +1687,14 @@ main_menu() {
         read -r _ || true
         ;;
       enter:profile) profile_menu ;;
+      enter:page:* | right:page:*) page="${PICKED#page:}" at="" ;;
+      enter:back) at="page:$page" page="" ;;
       save:* | enter:save) save_picks ;;
       undo:*)
         for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
         [ "$changed" = 0 ] || STATUS="undid the changes"
         ;;
-      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:save | right:save | del:*) ;;
+      refresh:* | left:launch* | right:launch* | left:profile | right:profile | left:doctor | right:doctor | left:save | right:save | left:page:* | left:back | right:back | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.
         if ! visible "$PICKED"; then
