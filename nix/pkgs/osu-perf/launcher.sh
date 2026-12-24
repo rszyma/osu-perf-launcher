@@ -566,6 +566,31 @@ ms() {
   printf '%d.%02d ms' "$((cms / 100))" "$((cms % 100))"
 }
 
+# outputs_of DESC: "Headphones" for "Play HiFi quality Music (Headphones, Mic1, Mic2)", as ALSA's
+# UCM names the profiles of a card. Other names stay.
+outputs_of() {
+  local parts=() part out=""
+  if [[ $1 == *" ("*")" ]]; then
+    part="${1##* \(}"
+    IFS=, read -r -a parts <<<"${part%)}"
+    for part in "${parts[@]}"; do
+      part="${part# }"
+      [[ ${part,,} == *mic* ]] || out+="${out:+, }$part"
+    done
+  fi
+  echo "${out:-$1}"
+}
+
+# card_profile_name NAME: the outputs of the profile, or its whole name if another one has the same.
+card_profile_name() {
+  local desc="${PROFILE_DESC[$1]:-$1}" short other
+  short="${ outputs_of "$desc"; }"
+  for other in "${PROFILE_NAMES[@]}"; do
+    if [ "$other" != "$1" ] && [ "${ outputs_of "${PROFILE_DESC[$other]}"; }" = "$short" ]; then short="$desc"; fi
+  done
+  echo "$short"
+}
+
 # How the screen shows value V: "on" and "off" for 1 and 0, short paths.
 label() {
   case "$1:$2" in
@@ -573,7 +598,7 @@ label() {
     osu:release) echo lazer-tracking ;;
     osu:path) echo "system osu!" ;;
     device:skip) echo "as set in osu" ;;
-    cardprofile:name:*) echo "${PROFILE_DESC[${2#name:}]:-${2#name:}}" ;;
+    cardprofile:name:*) card_profile_name "${2#name:}" ;;
     volume:desktop) echo "desktop volume" ;;
     volume:*) echo "$2%" ;;
     *_src:locked) echo bundled ;;
@@ -721,7 +746,7 @@ fact() {
     prefix:"<cmd>") echo "for example mangohud" ;;
     device:skip) ;;
     device:*) if [ -n "${DEVICE_NAME[$v]+x}" ]; then echo "${DEVICE_NAME[$v]}"; else warn "not plugged in"; fi ;;
-    cardprofile:current) [ -z "$PROFILE_NOW" ] || echo "now: ${PROFILE_DESC[$PROFILE_NOW]:-$PROFILE_NOW}" ;;
+    cardprofile:current) [ -z "$PROFILE_NOW" ] || echo "now: ${ card_profile_name "$PROFILE_NOW"; }" ;;
     cardprofile:*)
       case "${PROFILE_AVAILABLE[${v#name:}]:-missing}" in
         missing) warn "this card has no such profile" ;;
@@ -781,6 +806,10 @@ describe() {
     *_src:tree:* | *_src:"<tree>") echo "The files of a git clone on this computer, with uncommitted changes. Files which git does not track are left out." ;;
     *_src:ref:* | *_src:"<ref>") echo "Any other place which nix can fetch from." ;;
     device:skip) echo "osu's output device setting stays as it is." ;;
+    cardprofile:name:*)
+      # pavucontrol and pwvucontrol show the whole name.
+      [ "${ card_profile_name "${v#name:}"; }" = "${PROFILE_DESC[${v#name:}]:-${v#name:}}" ] || echo "Its whole name: ${PROFILE_DESC[${v#name:}]}"
+      ;;
     volume:desktop) echo "The card keeps the volume which the desktop had before osu starts." ;;
     volume:*) echo "As loud as $v% on the desktop." ;;
     rate:*)
@@ -1653,21 +1682,6 @@ row_warning() {
   fi
 }
 
-# outputs_of DESC: "Headphones" for "Play HiFi quality Music (Headphones, Mic1, Mic2)", as ALSA's
-# UCM names the profiles of a card. Other names stay.
-outputs_of() {
-  local parts=() part out=""
-  if [[ $1 == *" ("*")" ]]; then
-    part="${1##* \(}"
-    IFS=, read -r -a parts <<<"${part%)}"
-    for part in "${parts[@]}"; do
-      part="${part# }"
-      [[ ${part,,} == *mic* ]] || out+="${out:+, }$part"
-    done
-  fi
-  echo "${out:-$1}"
-}
-
 # summary PAGE: the picks on the page in one line. What has its usual value shows only where the
 # line is empty without it.
 summary() {
@@ -1698,10 +1712,7 @@ summary() {
     sound)
       picked device
       for id in cardprofile:current volume:desktop rate:unset; do
-        ! visible "${id%%:*}" || [ "${VAL[${id%%:*}]}" = "${id#*:}" ] || case "$id" in
-          cardprofile:*) picked cardprofile "${ outputs_of "${ label cardprofile "${VAL[cardprofile]}"; }"; }" ;;
-          *) picked "${id%%:*}" ;;
-        esac
+        ! visible "${id%%:*}" || [ "${VAL[${id%%:*}]}" = "${id#*:}" ] || picked "${id%%:*}"
       done
       if visible periods; then
         frames="${ALSAFORCE_BUFFER:-$((VAL[period] * VAL[periods]))}"
