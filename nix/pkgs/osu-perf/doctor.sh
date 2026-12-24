@@ -287,7 +287,7 @@ fi
 # Without osu, it is right to clock down, and Gamemode only changes it while osu runs.
 if [ -n "$pid" ]; then clocks_down=warn later=""; else clocks_down=info later=". Check again while osu runs: Gamemode can change it"; fi
 
-drivers=""
+drivers="" cpu_slow=0
 if [ -d /sys/devices/system/cpu/cpufreq ]; then
   # Not every driver has every file.
   uniq_of() { { cat /sys/devices/system/cpu/cpufreq/policy*/"$1" 2>/dev/null || true; } | sort -u | paste -sd/; }
@@ -298,14 +298,17 @@ if [ -d /sys/devices/system/cpu/cpufreq ]; then
   # by the energy preference; other drivers run at the lowest clock.
   if [[ /$governors/ == */powersave/* ]] && [[ $drivers != intel_pstate && $drivers != amd-pstate-epp ]]; then
     report warn "CPU clocks" "$detail: the CPU stays at its lowest clock" "$hint"
+    cpu_slow=1
   elif [[ /$epps/ == */power/* || /$epps/ == */balance_power/* ]]; then
     report warn "CPU clocks" "$detail: the CPU clocks up slowly, so short bursts of work take longer" "$hint"
+    cpu_slow=1
   elif [ "$governors" = performance ]; then
     report ok "CPU clocks" "$detail"
   elif [[ $drivers == intel_pstate || $drivers == amd-pstate-epp ]]; then
     report info "CPU clocks" "$detail: the CPU picks its clock itself" "$hint"
   elif [ -n "$governors" ]; then
     report "$clocks_down" "CPU clocks" "$detail: the CPU clocks down while idle and up under load$later" "$hint"
+    cpu_slow=1
   fi
 fi
 
@@ -387,11 +390,12 @@ gamemode_ini() {
     }' "$@"
 }
 
+governor=""
 pinning=off # how gamemode pins osu to cores: off, auto, or list
 gamemode_user_ini="${XDG_CONFIG_HOME:-$HOME/.config}/gamemode.ini"
 gamemoderun="$(command -v gamemoderun || true)"
 if [ -z "$gamemoderun" ] && [ "$under_gamemode" != 1 ]; then
-  report ok Gamemode "not installed, and osu does not need it"
+  report info Gamemode "not installed. It is optional: it can raise the CPU clocks while osu runs"
 else
   # Later files override earlier ones: the package's, the system's, the user's, and the one in
   # the directory of gamemoded, which is the home directory under systemd.
@@ -476,12 +480,8 @@ the clocks, so gamemode can pin osu to a few random cores"
     notes+=$'\n'"renice: osu keeps the nice value of the other programs"
     hint="renice=10 in the [general] section gives osu nice -10, so other programs take less CPU from it${hint:+$'\n'$hint}"
   fi
-  if [ "$under_gamemode" = 0 ]; then
-    report ok Gamemode "$detail
-osu runs without gamemode, so these settings do not apply to it"
-  else
-    report "$status" Gamemode "$detail$notes" "$hint"
-  fi
+  # Without gamemode, its settings do not apply to osu.
+  [ "$under_gamemode" = 0 ] || report "$status" Gamemode "$detail$notes" "$hint"
 fi
 
 # osu-framework asks for no real-time priority and no nice value, so the limits
@@ -910,7 +910,16 @@ fi
 
 case "$under_gamemode" in
   1) report ok Gamemode "osu runs under gamemoderun" ;;
-  0) report ok Gamemode "osu runs without gamemode, which is fine" ;;
+  0)
+    if [ -z "$gamemoderun" ]; then
+      : # reported above
+    elif [ "$cpu_slow" = 1 ] && [ "$governor" = performance ]; then
+      report info Gamemode "osu runs without it. It sets the performance governor while osu runs, see CPU clocks" \
+        "turn on Gamemode in the launcher, under Extras"
+    else
+      report info Gamemode "osu runs without it"
+    fi
+    ;;
   *) report info Gamemode "cannot tell if osu runs under gamemoderun (another user's process?)" ;;
 esac
 
