@@ -152,8 +152,8 @@ declare -A WHAT=(
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
-declare -A ROW_TITLE=([cardprofile]="├ Card profile" [volume]="└ Volume" [mesa_trim]="├ Stutter fix" [mesa_scanout]="└ Direct scanout fix" [slots]="├ Frames per refresh"
-  [fresh]="├ Fresh input" [deadline]="└ Compositor deadline")
+declare -A ROW_TITLE=([cardprofile]="  Card profile" [volume]="  Volume" [mesa_trim]="  Stutter fix" [mesa_scanout]="  Direct scanout fix" [slots]="  Frames per refresh"
+  [fresh]="  Fresh input" [deadline]="  Compositor deadline")
 # The pages of the screen, in the order of its rows, and the settings on each.
 PAGES=(game graphics sound input extras)
 declare -A PAGE_TITLE=([game]="osu!" [graphics]="Graphics" [sound]="Sound" [input]="Frames and input" [extras]="Extras")
@@ -1068,11 +1068,11 @@ gum() {
 # key AT; rows with the key "section" are headings. Fails on Esc and Ctrl+Q, with
 # ACTION esc or quit.
 MENU_POLL=""
-# What a row does, by its key: shows next to the row while the cursor is on it.
-declare -A MENU_HELP=()
+# What to know about a row, by its key: shows below the list while the cursor is on it.
+declare -A MENU_ABOUT=()
 menu() {
   local hint="$1" header="$2" at="$3" labels=() keys=() hl=() i n cur=0 low top=0 rows height
-  local out lines step help label
+  local cols out lines step label about=() space
   shift 3
   while [ "$#" -ge 2 ]; do
     labels+=("$1") keys+=("$2")
@@ -1081,8 +1081,10 @@ menu() {
   n="${#keys[@]}"
   for i in "${!keys[@]}"; do [ "${keys[i]}" != "$at" ] || cur="$i"; done
   mapfile -t hl <<<"$header"
-  read -r rows _ < <(stty size 2>/dev/null || echo "24 80")
+  read -r rows cols < <(stty size 2>/dev/null || echo "24 80")
   height=$((rows - ${#hl[@]} - 2))
+  # At least two lines, between empty ones, stay for the text about the row.
+  [ "${#MENU_ABOUT[@]}" = 0 ] || height=$((height - 4))
   [ "$height" -ge 3 ] || height=3
   # Long lines are cut, not wrapped, so each row takes one line.
   printf '\e[?25l\e[?7l' >&2
@@ -1091,8 +1093,8 @@ menu() {
   while :; do
     while [ "${keys[cur]}" = section ]; do cur=$(((cur + step + n) % n)); done
     [ "$cur" -ge "$top" ] || top="$cur"
-    # Up to four rows after the cursor stay in view, so that all of Play shows at the start.
-    low=$((cur + 4))
+    # Two rows after the cursor stay in view.
+    low=$((cur + 2))
     [ "$low" -lt "$n" ] || low=$((n - 1))
     [ "$height" -ge 8 ] || low="$cur"
     [ "$low" -lt $((top + height)) ] || top=$((low - height + 1))
@@ -1110,17 +1112,24 @@ menu() {
       if [ "$i" = "$cur" ]; then
         label="${labels[i]//"$GRAY"/}"
         # Colors in the row end with a reset: the highlight goes on after each.
-        out+=$'\e[2K\e[38;5;212m› '"${label//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
-        help="${MENU_HELP[${keys[i]}]:-}"
-        # Below each other, by characters: printf pads by bytes.
-        while [[ $label =~ $'\e['[0-9\;]*m ]]; do label="${label/"${BASH_REMATCH[0]}"/}"; done
-        [ -z "$help" ] || out+="$(printf "%*s" "$((26 - ${#label}))" "")"$'\e[2m'"$help"$'\e[0m'
-        out+=$'\n'
+        out+=$'\e[2K\e[38;5;212m› '"${label//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m\n'
       else
         out+=$'\e[2K  '"${labels[i]}"$'\n'
       fi
       lines=$((lines + 1))
     done
+    if [ -n "${MENU_ABOUT[${keys[cur]}]:-}" ]; then
+      mapfile -t about < <(fold -s -w "$((cols > 104 ? 100 : cols - 4))" <<<"${MENU_ABOUT[${keys[cur]}]}")
+      space=$((rows - lines - 4))
+      if [ "${#about[@]}" -gt "$space" ]; then
+        about=("${about[@]:0:space-1}" $'\e[0m\e[2m… a taller window shows the rest')
+      fi
+      out+=$'\e[2K\n'
+      for i in "${about[@]}"; do out+=$'\e[2K  '"$i"$'\n'; done
+      out+=$'\e[0m'
+      lines=$((lines + 1 + ${#about[@]}))
+    fi
+    [ "${#MENU_ABOUT[@]}" = 0 ] || out+=$'\e[2K\n' lines=$((lines + 1))
     out+=$'\e[2K\e[2m'"$hint"$'\e[0m\n\e[J\e[?2026l'
     lines=$((lines + 1))
     MENU_LINES="$lines"
@@ -1279,10 +1288,11 @@ ask_branch() {
   choose "Branch of $(tilde "$1"), newest first" "$2" "${args[@]}"
 }
 
-# The setting whose choices show below its row, those choices, and whether its help shows too.
-OPEN="" OPEN_KEYS=() OPEN_HELP=0
+# The setting whose choices show below its row, and those choices.
+OPEN="" OPEN_KEYS=()
 
-# Shows the choices of ID in the menu, with the cursor on the current one.
+# Shows the choices of ID in the menu, with the cursor on the current one. With only two, takes the
+# other one.
 open_choices() {
   local id="$1" k
   if lock "$id" >/dev/null; then
@@ -1292,28 +1302,25 @@ open_choices() {
   [ "$id" != cardprofile ] || PROFILES_OF=""
   update_card_profiles
   mapfile -t OPEN_KEYS < <(choices "$id")
+  if [ "${#OPEN_KEYS[@]}" = 2 ] && [ -z "${RANGE[$id]:-}" ] && [[ ${OPEN_KEYS[*]} != *"<"* ]]; then
+    cycle "$id" 1
+    return
+  fi
   [[ $ESTIMATED_IDS != *" $id "* ]] || estimate_choices "$id" "${OPEN_KEYS[@]}"
-  OPEN="$id" OPEN_HELP=0 at="choice:${OPEN_KEYS[0]:-}"
+  OPEN="$id" at="choice:${OPEN_KEYS[0]:-}"
   for k in "${OPEN_KEYS[@]}"; do [ "$k" != "${VAL[$id]}" ] || at="choice:$k"; done
 }
 
 # Adds the choices of the open setting to the args of main_menu.
 choice_rows() {
-  local i line
+  local i
   lines_for "$OPEN" "${OPEN_KEYS[@]}"
-  for i in "${!OPEN_KEYS[@]}"; do args+=("      ${LINES_OUT[i]}" "choice:${OPEN_KEYS[i]}"); done
-  [ -z "${RANGE[$OPEN]:-}" ] || args+=("        type a value (${RANGE[$OPEN]})" "choice:<typed>")
-  if [ "$OPEN_HELP" = 0 ]; then
-    args+=("      $GRAY▸ about this setting"$'\e[0m' about)
-    return
-  fi
-  args+=("      $GRAY▾ about this setting"$'\e[0m' about)
-  # The cursor can go to each line, to scroll in a small terminal.
-  i=0
-  while IFS= read -r line; do
-    args+=("        $GRAY$line"$'\e[0m' "about:$i")
-    i=$((i + 1))
-  done <<<"${HELP[$OPEN]}"
+  for i in "${!OPEN_KEYS[@]}"; do
+    args+=("$RAIL    ${LINES_OUT[i]}" "choice:${OPEN_KEYS[i]}")
+    MENU_ABOUT["choice:${OPEN_KEYS[i]}"]="$GRAY${HELP[$OPEN]}"
+  done
+  [ -z "${RANGE[$OPEN]:-}" ] || args+=("$RAIL      type a value (${RANGE[$OPEN]})" "choice:<typed>")
+  MENU_ABOUT["choice:<typed>"]="$GRAY${HELP[$OPEN]}"
 }
 
 # Sets ID to one of its choices, and asks for what it needs. Fails if the old value stays.
@@ -1504,60 +1511,38 @@ summary() {
   printf '%s' "$out"
 }
 
-# Adds the rows for the settings of PAGE to the args of main_menu, and keeps their width in its COLUMN.
+# The line along an open group.
+RAIL=$'\e[38;5;240m│\e[0m '
+
+# Adds the rows for the settings of PAGE to the args of main_menu.
 page_rows() {
-  local page="$1" section id other line value padded pad problem title width=0 cols
+  local page="$1" section id line value problem title text
   read -r -a section <<<"${PAGE_IDS[$page]}"
-  # The values column fits every choice of its page, so it does not move when a value
-  # changes; it only grows for a longer value typed or picked.
-  if [ -z "${COLUMN[$page]:-}" ]; then
-    width=0
-    for other in "${section[@]}"; do
-      while IFS= read -r line; do
-        [[ $line != "<"* ]] || continue
-        line="$(label "$other" "$line")"
-        [ "${#line}" -le "$width" ] || width="${#line}"
-      done < <(choices "$other")
-    done
-    COLUMN[$page]="$width"
-  fi
-  width="${COLUMN[$page]}"
-  for other in "${section[@]}"; do
-    line="$(label "$other" "${VAL[$other]}")"
-    [ "${#line}" -le "$width" ] || width="${#line}"
-  done
-  # Flake refs and clone paths are long: past this, a value pushes only its own row.
-  read -r _ cols < <(stty size 2>/dev/null || echo "24 80")
-  if [ "$cols" -ge 120 ]; then cols=36; else cols=22; fi
-  [ "$width" -le "$cols" ] || width="$cols"
-  COLUMN[$page]="$width"
   for id in "${section[@]}"; do
     # A greyed-out row has no value to show: its setting is not used.
     if visible "$id"; then value="$(label "$id" "${VAL[$id]}")"; else value="—"; fi
-    # Pads by characters: printf pads by bytes, and "—" is three.
-    pad=$((width - ${#value}))
-    [ "$pad" -ge 0 ] || pad=0
-    padded="$value$(printf "%*s" "$pad" "")"
-    ! visible "$id" || padded="$(value_color "$id" "${VAL[$id]}")$padded"$'\e[0m'
+    ! visible "$id" || value="$(value_color "$id" "${VAL[$id]}")$value"$'\e[0m'
     # A value changed since the last launch gets a yellow dot after it.
-    if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
-      padded+=" "$'\e[33m●\e[0m'
-    else
-      padded+="  "
-    fi
-    # Padded by characters too, for the tree lines of ROW_TITLE.
-    title="  ${ROW_TITLE[$id]:-${TITLE[$id]}}"
-    title+="$(printf "%*s" "$((25 - ${#title}))" "")"
+    [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || value+=" "$'\e[33m●\e[0m'
+    # Padded by characters: printf pads by bytes.
+    title="${ROW_TITLE[$id]:-${TITLE[$id]}}"
+    title="$RAIL$title$(printf "%*s" "$((23 - ${#title}))" "")"
     # Rows which the other picks make unused stay, greyed out, so rows do not come and go.
     if ! visible "$id"; then
-      line="$title $padded  $(unused_because "$id")"
+      line="$title $value"
+      text="$(unused_because "$id")"
+      MENU_ABOUT[$id]="${text^}"$'\n\n'"$GRAY${HELP[$id]}"
       args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
       continue
     fi
-    line="$title $padded  $GRAY$(about "$id")"$'\e[0m'
+    line="$title $value"
     problem="$(row_warning "$id")"
-    [ -z "$problem" ] || line+="  $problem"
-    if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
+    [[ $problem != *⚠* ]] || line+="  "$'\e[33m⚠\e[0m'
+    text="$(about "$id")"
+    [[ $text == osu* ]] || text="${text^}"
+    MENU_ABOUT[$id]="$text${problem:+$'\n'$problem}"
+    if lock "$id" >/dev/null; then MENU_ABOUT[$id]+=$'\n'"fixed: $(lock "$id")"; fi
+    MENU_ABOUT[$id]+=$'\n\n'"$GRAY${HELP[$id]}"
     args+=("$line" "$id")
     [ "$OPEN" != "$id" ] || choice_rows
   done
@@ -1567,8 +1552,7 @@ page_rows() {
 # its row, one at a time, and so do the choices of a setting.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local shown=0 page="" id other section=() args=() line header problem at=launch pad changed hint title arrow
-  local -A COLUMN=()
+  local shown=0 page="" id other section=() args=() line header problem at=launch pad changed hint title
   local errors
   # Output between two frames would move the screen down: errors of building
   # the rows and of left and right show on the status line instead.
@@ -1584,12 +1568,17 @@ main_menu() {
     changed=0
     args=()
     for id in "${IDS[@]}"; do [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || changed=1; done
-    line="$(printf "%-25s %s  %s" "  Profile" $'\e[38;5;117m'"$PROFILE"$'\e[0m' "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
-    args+=("$line" profile "" section)
+    # Launch comes first, so that an open group does not move it.
+    MENU_ABOUT=(
+      [launch]="Starts osu."
+      [launch_live]="Starts osu, and shows here what makes it stutter."
+      [doctor]="Checks the settings of the system and a running osu."
+      [profile]="Each profile keeps its own settings. Enter switches between them, makes new ones, or deletes them."
+    )
+    args+=("$(printf "%-25s " Launch)$LAUNCH_TEXT" launch "Launch with live view" launch_live Doctor doctor "" section)
+    args+=("$(printf "%-25s " Profile)"$'\e[38;5;117m'"$PROFILE"$'\e[0m' profile)
     for other in "${PAGES[@]}"; do
-      arrow="▸"
-      [ "$other" != "$page" ] || arrow="▾"
-      title="$arrow ${PAGE_TITLE[$other]}" pad=$((26 - ${#title}))
+      title="${PAGE_TITLE[$other]}" pad=$((26 - ${#title}))
       problem=""
       read -r -a section <<<"${PAGE_IDS[$other]}"
       for id in "${section[@]}"; do
@@ -1599,7 +1588,8 @@ main_menu() {
         fi
       done
       if [ "$other" = "$page" ]; then
-        args+=("$title" "page:$other")
+        args+=("$title$(printf "%*s" "$pad" "")$GRAY▾"$'\e[0m' "page:$other")
+        MENU_ABOUT["page:$other"]="Enter closes the group."
         page_rows "$other"
         continue
       fi
@@ -1611,32 +1601,26 @@ main_menu() {
         [[ $problem != *⚠* ]] || break
         problem=""
       done
-      args+=("$line${problem:+  $problem}" "page:$other")
+      MENU_ABOUT["page:$other"]="Enter shows the settings."
+      if [ "$other" = game ]; then
+        line+="${problem:+  $problem}"
+      elif [ -n "$problem" ]; then
+        # The text is long, and shows below while the cursor is here.
+        line+="  "$'\e[33m⚠\e[0m'
+        MENU_ABOUT["page:$other"]+=$'\n'"$problem"
+      fi
+      args+=("$line" "page:$other")
     done 2>>"$errors"
-    # Only names here: the heading tells what has to be built for each way to launch, and only the
-    # row with the cursor says what it does.
-    args+=("" section $'\e[1m── Play ──\e[0m  '"$LAUNCH_TEXT" section)
-    args+=($'\e[38;5;114m▶\e[0m Launch' launch $'\e[38;5;114m▶\e[0m Launch with live view' launch_live "" section)
-    MENU_HELP=(
-      [launch]="starts osu"
-      [launch_live]="starts osu and shows here what makes it stutter"
-      [doctor]="checks the system and a running osu"
-    )
-    args+=("  Doctor" doctor)
     [ -z "${OSU_PERF_LAUNCHER_KEYS:-}" ] ||
       args+=("" section "$GRAY$OSU_PERF_LAUNCHER_KEYS"$'\e[0m' section)
     if [ -s "$errors" ]; then
       STATUS="$(warn "$(head -n 1 "$errors")")"
       : >"$errors"
     fi
-    # The header keeps its height, so the rows do not move: the legend and the
-    # status line are blank when there is nothing to show.
-    header="osu-perf: Enter opens a group of settings or launches osu. Ctrl+Q quits."
-    if [ "$changed" = 1 ]; then
-      header+=$'\n\e[33m●\e[0m\e[38;5;99m changed since last launch'
-    else
-      header+=$'\n'
-    fi
+    # The header keeps its height, so the rows do not move: the status line is blank when there is
+    # nothing to show.
+    header="osu-perf"
+    [ "$changed" = 0 ] || header+=$'     \e[33m●\e[0m\e[38;5;99m changed since last launch'
     header+=$'\n'"${STATUS//$'\n'/; }"
     STATUS=""
     MENU_POLL=estimate_poll
@@ -1654,6 +1638,7 @@ main_menu() {
     menu "$hint" "$header" "$at" "${args[@]}" || {
       MENU_POLL=""
       at="$PICKED"
+      MENU_ABOUT=()
       # Esc is easy to press once too often on the way back from a list.
       if [ "$ACTION" != quit ] && [ -n "$OPEN" ]; then
         at="$OPEN" OPEN=""
@@ -1669,7 +1654,7 @@ main_menu() {
       rm -f "$errors"
       return 1
     }
-    MENU_POLL=""
+    MENU_POLL="" MENU_ABOUT=()
     at="$PICKED"
     case "$ACTION:$PICKED" in
       enter:launch | enter:launch_live)
@@ -1692,9 +1677,8 @@ main_menu() {
       "enter:page:$page" | "left:page:$page") page="" OPEN="" ;;
       enter:page:* | right:page:*) page="${PICKED#page:}" OPEN="" ;;
       enter:choice:*) if pick_choice "$OPEN" "${PICKED#choice:}"; then at="$OPEN" OPEN=""; fi ;;
-      left:choice:* | left:about*) at="$OPEN" OPEN="" ;;
-      enter:about* | right:about) OPEN_HELP=$((1 - OPEN_HELP)) at=about ;;
-      right:choice:* | right:about:*) ;;
+      left:choice:*) at="$OPEN" OPEN="" ;;
+      right:choice:*) ;;
       "enter:$OPEN") OPEN="" ;;
       undo:*)
         for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
