@@ -3,6 +3,7 @@
 
 window=0
 release_screen=()
+kmscon_tty=""
 exec 3>&1
 case "${1:-}" in
   -h | --help)
@@ -33,6 +34,7 @@ if [ "$window" = 0 ]; then
     # kmscon draws the console itself. Its script makes it release the screen for a program.
     if [ -n "${KMS_START_SCRIPT:-}" ] && command -v "$KMS_START_SCRIPT" >/dev/null; then
       release_screen=("$KMS_START_SCRIPT")
+      kmscon_tty="/dev/tty${XDG_VTNR:-}"
       exec 3>/dev/tty
     else
       die "this must run on a text console, not over SSH or in tmux. Press Ctrl+Alt+F2 and log in there."
@@ -86,11 +88,18 @@ echo "Starting niri. Its log: $log"
 # to kmscon with escape sequences, so its output has to be the terminal.
 # shellcheck disable=SC2016
 "${release_screen[@]}" bash -c '
-  log="$1" exit_code="$2"
-  shift 2
+  log="$1" exit_code="$2" kmscon_tty="$3"
+  shift 3
   niri "$@" 2>"$log"
   echo "$?" >"$exit_code"
-' bash "$log" "$exit_code" --config "$NIRI_KDL" -- "$SESSION" "$@" >&3 3>&- || true
+  # After niri, logind resets the console, and gives it back to root as the last step. If kmscon
+  # returns before that, the console can end up in graphics mode with automatic switching, and Linux
+  # then ignores every switch to another tty.
+  for _ in {1..50}; do
+    [ -n "$kmscon_tty" ] && [ -O "$kmscon_tty" ] || break
+    sleep 0.1
+  done
+' bash "$log" "$exit_code" "$kmscon_tty" --config "$NIRI_KDL" -- "$SESSION" "$@" >&3 3>&- || true
 code="$(cat "$exit_code")"
 code="${code:-1}"
 if [ "$code" != 0 ]; then
