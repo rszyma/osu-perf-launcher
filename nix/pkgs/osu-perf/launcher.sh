@@ -2080,11 +2080,7 @@ check_build() {
     LAUNCH_TEXT="checking if osu has to be built…"
     return 0
   fi
-  case "$text" in
-    "nothing to build" | "built already") LAUNCH_TEXT="$(pretty_estimate "$text")" ;;
-    "not checked"*) LAUNCH_TEXT="builds first ($text)" ;;
-    *) LAUNCH_TEXT="builds first: $(pretty_estimate "$text")" ;;
-  esac
+  LAUNCH_TEXT="$(pretty_estimate "$text")"
 }
 
 # Makes PATHS, the outputs of INSTALLABLES in their order, GC roots in
