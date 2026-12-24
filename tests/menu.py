@@ -263,6 +263,22 @@ def list_of_choices():
     assert "type a number, 0 to 20 ms" in m.screen.display[1] and "99" in m.line()
 
 
+def only_the_picked_osu_is_explained():
+    m = Launcher()
+    m.open("osu! ", "│ osu  ")
+    names = {"patched": "with the latency patches", "lazer-tracking": "ppy's official build", "installed": "installed on this computer"}
+    for name, text in names.items():
+        for _ in range(3):
+            if name in m.line():
+                break
+            m.press("right")
+        assert [n for n, t in names.items() if t in m.text()] == [name], name
+    m.press("enter")
+    for name, text in names.items():
+        m.go(("◉ " if name == "installed" else "○ ") + name)
+        assert [n for n, t in names.items() if t in m.text()] == [name], name
+
+
 def sources():
     m = Launcher()
     clone = m.home + "/osu"
@@ -428,6 +444,7 @@ TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
     no_gray_values_extras, no_gray_summaries, list_of_choices, sources,
+    only_the_picked_osu_is_explained,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
     profiles, what_is_left_to_build,
 ]  # fmt: skip

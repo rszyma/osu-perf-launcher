@@ -189,13 +189,6 @@ declare -A RANGE=(
   [update]="60..10000 Hz" [keydelay]="0..20 ms" [slots]="1..8"
 )
 declare -A HELP=(
-  [osu]="- installed runs the osu! in \$PATH without a build; the screen tells from its nix store path whether it is official.
-- lazer-tracking is ppy's official build of the newest osu!lazer release, repackaged by the lazer-tracking flake; it submits scores. For comparison: only the audio settings apply to it.
-- patched is unofficial: osu and osu-framework with the latency patches, from the sources in the rows below, built here (1-2 minutes after a change).
-It can log in, but its scores are not submitted, so they give no pp."
-  [osu_src]="A local branch is built as committed. Local files also take uncommitted changes of tracked files.
-A flake ref is any other place which nix can fetch from."
-  [fw_src]="The same choices as for the osu source."
   [mesa]="Building it takes 5-20 minutes.
 It comes from a pinned nixpkgs, so it rebuilds rarely, and its version can be older than the system's Mesa. That does no harm:
 it brings its own libraries, and the kernel and the compositor interfaces are stable. To measure a fix, compare it with both fixes off
@@ -740,11 +733,28 @@ describe() {
   local id="$1" v="$2"
   [ "$v" != "<typed>" ] || return 0
   case "$id:$v" in
-    osu:source) echo "Latency patches from ${ src_from osu_src "${VAL[osu_src]}"; } and ${ src_from fw_src "${VAL[fw_src]}"; }, built from source. Unofficial, so no pp." ;;
-    osu:release) echo "ppy's build, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub")." ;;
-    osu:path) [ "${ path_kind; }" = missing ] || path_osu ;;
+    osu:source)
+      echo "osu! and osu-framework with the latency patches, built on this computer from the two sources below. That takes 1-2 minutes after a change."
+      echo
+      echo "Logging in works, but scores are not submitted."
+      ;;
+    osu:release)
+      echo "ppy's official build of the newest release, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub"). Scores are submitted."
+      echo
+      echo "It does not have the latency patches, so frame pacing, the update rate and the click delay do not apply."
+      ;;
+    osu:path)
+      if [ "${ path_kind; }" = missing ]; then
+        echo "The osu! which is installed on this computer. There is none in \$PATH."
+      else
+        echo "The osu! which is installed on this computer, without a build: ${ path_osu; }"
+      fi
+      ;;
     *_src:locked) echo "The version which comes with this launcher. It changes when the launcher is updated." ;;
     *_src:github) echo "The newest commit of the branch on GitHub. It may be untested, and can need a build at each start." ;;
+    *_src:branch:* | *_src:"<branch>") echo "A branch of a git clone on this computer. Only what is committed gets built." ;;
+    *_src:tree:* | *_src:"<tree>") echo "The files of a git clone on this computer, with uncommitted changes. Files which git does not track are left out." ;;
+    *_src:ref:* | *_src:"<ref>") echo "Any other place which nix can fetch from." ;;
     device:skip) echo "osu's output device setting stays as it is." ;;
     volume:desktop) echo "The card keeps the volume which the desktop had before osu starts." ;;
     volume:*) echo "As loud as $v% on the desktop." ;;
@@ -754,6 +764,15 @@ describe() {
       ;;
     slots:[2-9]) echo "Only useful if frames drop." ;;
     prefix:cmd:*) echo "Starts osu as: ${v#cmd:} … osu!" ;;
+  esac
+}
+
+# help ID: the long explanation of a setting. Where the choices have nothing in common, it is the one
+# of the current choice.
+help() {
+  case "$1" in
+    osu | *_src) describe "$1" "${VAL[$1]}" ;;
+    *) echo "${HELP[$1]}" ;;
   esac
 }
 
@@ -1408,7 +1427,8 @@ choice_rows() {
     args+=("$RAIL${ printf "%22s" ""; }${LINES_OUT[i]}" "choice:$k")
     text="${ describe "$OPEN" "$k"; }"
     if [ "$k" = "<typed>" ] && [ -n "$TYPED" ] && check "$OPEN" "$TYPED"; then text="${ label "$OPEN" "$TYPED"; }"; fi
-    MENU_ABOUT["choice:$k"]="${text:+$text$'\n\n'}$GRAY${HELP[$OPEN]}"
+    MENU_ABOUT["choice:$k"]="$text"
+    [ -z "${HELP[$OPEN]:-}" ] || MENU_ABOUT["choice:$k"]="${text:+$text$'\n\n'}$GRAY${HELP[$OPEN]}"
   done
 }
 
@@ -1644,7 +1664,7 @@ page_rows() {
     if ! visible "$id"; then
       line="$title $value"
       problem="${ unused_because "$id"; }"
-      MENU_ABOUT[$id]="${problem^}"$'\n\n'"$GRAY$text"$'\n\n'"${HELP[$id]}"
+      MENU_ABOUT[$id]="${problem^}"$'\n\n'"$GRAY$text"$'\n\n'"${ help "$id"; }"
       args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
       continue
     fi
@@ -1655,7 +1675,7 @@ page_rows() {
     [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || text=$'\e[33m●\e[0m '"last launch: ${ saved_label "$id"; }"$'\e[0m\n'"$text"
     MENU_ABOUT[$id]="$text${problem:+$'\n'$problem}"
     if lock "$id" >/dev/null; then MENU_ABOUT[$id]+=$'\n\n'"fixed: ${ lock "$id"; }"; fi
-    MENU_ABOUT[$id]+=$'\n\n'"$GRAY${HELP[$id]}"
+    MENU_ABOUT[$id]+=$'\n\n'"$GRAY${ help "$id"; }"
     args+=("$line" "$id")
     [ "$OPEN" != "$id" ] || choice_rows
   done
