@@ -968,6 +968,14 @@ impl Session {
 
     fn add_osu(&mut self, line: OsuLine) {
         let time = line.time / 1000;
+        if time < self.osu_until {
+            // The lines before are from before a reboot, which starts the clock again.
+            self.osu_until = 1;
+            self.osu_frames.clear();
+            self.misses.clear();
+            self.late_frames.clear();
+            self.in_map.clear();
+        }
         for state in &line.states {
             let since = state.since / 1000;
             if self.in_map.back().is_none_or(|(last, _)| *last < since) {
@@ -1842,6 +1850,15 @@ mod tests {
         assert!((MAX_NOTABLE..=MAX_NOTABLE + 2).contains(&late.len()));
         assert!(late.iter().any(|frame| frame.lost > 0));
         assert_eq!(frames(&session, 8).len(), 360);
+    }
+
+    #[test]
+    fn a_log_from_before_a_reboot_hides_nothing() {
+        let recording = Simulation::default().run(&story("smooth"));
+        let old = r#"{"time":9000000000000000,"made":0,"discarded":0,"dropped":0,"frames":[],"late":[],"presses":[],"states":[{"since":9000000000000000,"state":"menu"}],"sounds":[]}"#;
+        let session = play(&format!("{old}\n{recording}"));
+        assert_eq!(session.seconds.len(), play(&recording).seconds.len());
+        assert!(!session.seconds.is_empty());
     }
 
     #[test]
