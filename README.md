@@ -221,7 +221,6 @@ The menu shows these keys too.
 |---|---|
 | `osu-perf doctor` | checks the settings of the system and a running osu! |
 | `osu-perf doctor --live` | shows the latency, the late frames, and their causes while you play |
-| `osu-perf doctor --watch` | traces the kernel to find why the display was late (needs root) |
 | `osu-perf doctor --watch-sound` | traces the sound card to find why the sound cut out (needs root) |
 
 Without an installation, put the arguments after `--`:
