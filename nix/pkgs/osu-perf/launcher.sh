@@ -1504,7 +1504,7 @@ summary() {
 # fails on Ctrl+Q.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
-  local quitting=0 page="" id other section=() args=() width=0 cols line header problem at=launch value padded pad changed hint title
+  local quitting=0 shown=0 page="" id other section=() args=() width=0 cols line header problem at=launch value padded pad changed hint title
   local -A COLUMN=()
   local errors
   # Output between two frames would move the screen down: errors of building
@@ -1646,6 +1646,12 @@ main_menu() {
     [ -z "$page" ] || hint="↑↓ move • ←→ change • enter pick • esc back"
     [ "$changed" = 0 ] || hint+=" • s save • u undo"
     hint+=" • ctrl+q quit"
+    # Keys pressed before the first frame, such as Enter while nix still downloads the launcher,
+    # would start osu before anyone sees the menu.
+    if [ "$shown" = 0 ]; then
+      while read -rsn 1 -t 0.05 _; do :; done
+      shown=1
+    fi
     menu "$hint" "$header" "$at" "${args[@]}" || {
       MENU_POLL=""
       # Moving the cursor in between makes it a new first press.
