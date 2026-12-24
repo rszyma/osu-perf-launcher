@@ -1039,12 +1039,13 @@ read_key() {
 # For explanations in the rows of a menu. The row with the cursor shows them in its own color.
 GRAY=$'\e[38;5;247m'
 
-# value_color ID V: green for what is on, blue for other picks, and gray for what is off or has its
-# usual value, so that the settings which do something stand out.
+# value_color ID V: green for what is on, blue for other picks, and gray for what is off. The usual
+# value has the color of the text: in gray it looked unused.
 value_color() {
   case "$1:$2" in
-    *:unset | *:none | *:off | device:skip | cardprofile:current | volume:desktop | keydelay:0 | \
-      *_src:github | *_src:locked | video:wayland | slots:1 | periods:2) printf '\e[38;5;246m' ;;
+    *:none | *:off | keydelay:0) printf '\e[38;5;246m' ;;
+    *:unset | device:skip | cardprofile:current | volume:desktop | *_src:github | *_src:locked | \
+      video:wayland | slots:1 | periods:2) printf '\e[0m' ;;
     mesa:on | pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) printf '\e[38;5;114m' ;;
     pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) printf '\e[38;5;246m' ;;
     *) printf '\e[38;5;117m' ;;
@@ -1509,7 +1510,7 @@ summary() {
     graphics)
       picked video
       if visible mesa && [ "${VAL[mesa]}" = off ]; then
-        picked mesa "system Mesa"
+        item $'\e[0m' "system Mesa"
       elif visible mesa; then
         picked mesa "patched Mesa"
         [ "${VAL[mesa_trim]}" = 0 ] || picked mesa_trim "stutter fix"
