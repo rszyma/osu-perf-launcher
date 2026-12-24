@@ -1046,6 +1046,8 @@ read_key() {
 
 # For explanations in the rows of a menu.
 GRAY=$'\e[38;5;247m'
+# The mark of a choice which asks for a value, in place of the radio button.
+ASKS="$GRAY·"$'\e[0m '
 
 # value_color ID V: blue for what differs from a new profile. The default has the color of the text.
 # Not gray: that is for what is not used.
@@ -1244,8 +1246,8 @@ profile_rows() {
   width=12
   for name in "${names[@]}"; do [ "${#name}" -le "$width" ] || width="${#name}"; done
   for name in "${!names[@]}"; do names[name]+="${ printf "%*s" "$((width - ${#names[name]}))" ""; }"; done
-  args+=("$pad  ${names[0]}  ${GRAY}starts with the defaults"$'\e[0m' "choice:<new>")
-  args+=("$pad  ${names[1]}  ${GRAY}starts with the settings of \"$PROFILE\", as shown"$'\e[0m' "choice:<copy>")
+  args+=("$pad$ASKS${names[0]}  ${GRAY}starts with the defaults"$'\e[0m' "choice:<new>")
+  args+=("$pad$ASKS${names[1]}  ${GRAY}starts with the settings of \"$PROFILE\", as shown"$'\e[0m' "choice:<copy>")
 }
 
 # Enter on NAME in the list: switches to the profile, or makes a new one with the typed name.
@@ -1344,7 +1346,7 @@ lines_for() {
     # Radio buttons: the current value is the filled one.
     mark="$GRAY○"$'\e[0m '
     [ "$k" != "${VAL[$id]}" ] || mark="◉ "
-    [[ $k != "<"* ]] || mark="  "
+    [[ $k != "<"* ]] || mark="$ASKS"
     if [ "$k" = "<typed>" ]; then text="type a number, ${RANGE[$id]/../ to }"; else text="${ fact "$id" "$k"; }"; fi
     if [[ $ESTIMATED_IDS == *" $id "* ]] && [ "$id:$k" != osu:path ]; then
       est=""
