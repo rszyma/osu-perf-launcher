@@ -1621,12 +1621,22 @@ summary() {
 # The line along an open group.
 RAIL=$'\e[38;5;240m│\e[0m '
 
-# The value of the last launch. With all values of then, as the ms of some depend on other settings.
-saved_label() {
-  local id
-  local -A VAL=()
-  for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}"; done
-  if visible "$1"; then label "$1" "${VAL[$1]}"; else echo "not used"; fi
+# undo ROW: sets what the row of the menu stands for back to the values of the last launch: a
+# setting, a group, or all of them.
+undo() {
+  local ids=("${IDS[@]}") id undone=0
+  case "$1" in
+    page:*) read -r -a ids <<<"${PAGE_IDS[${1#page:}]}" ;;
+    launch* | doctor | profile) ;;
+    *) ids=("$1") ;;
+  esac
+  for id in "${ids[@]}"; do
+    [ "${VAL[$id]}" != "${SAVED[$id]}" ] || continue
+    # Alone, the rate takes the period along, as when it is changed.
+    [ "${ids[*]}" != rate ] || set_pick rate "${SAVED[rate]}"
+    VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}" undone=1
+  done
+  [ "$undone" = 1 ] || ! has_changes || STATUS="nothing changed here: u on Profile undoes all changes"
 }
 
 # Adds the rows for the settings of PAGE to the args of main_menu.
@@ -1645,7 +1655,7 @@ page_rows() {
     else
       value="—"
     fi
-    # A value changed since the last launch gets a yellow dot. The old one shows below the list.
+    # A value changed since the last launch gets a yellow dot.
     if visible "$id"; then
       value="${ value_color "$id" "${VAL[$id]}"; }$value"$'\e[0m'
       [ "${VAL[$id]}" != unset ] || value+="$GRAY · osu default"$'\e[0m'
@@ -1674,8 +1684,6 @@ page_rows() {
     elif [[ $problem == *⚠* ]]; then
       line+="  "$'\e[33m⚠\e[0m'
     fi
-    # First, as a small window cuts the end.
-    [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || text=$'\e[33m●\e[0m '"last launch: ${ saved_label "$id"; }"$'\e[0m\n'"$text"
     MENU_ABOUT[$id]="$text${problem:+$'\n'$problem}"
     if lock "$id" >/dev/null; then MENU_ABOUT[$id]+=$'\n\n'"fixed: ${ lock "$id"; }"; fi
     MENU_ABOUT[$id]+=$'\n\n'"$GRAY${ help "$id"; }"
@@ -1717,6 +1725,7 @@ main_menu() {
     # The heading of the settings: they are the ones of the profile.
     line="${ printf "%-25s " Profile;}"$'\e[38;5;117m'"$PROFILE"$'\e[0m'
     [ "$changed" = 0 ] || line+="  "$'\e[33m●\e[0m'"$GRAY changed since last launch"$'\e[0m'
+    [ "$changed" = 0 ] || MENU_ABOUT[profile]+=" u undoes all changes."
     args+=("$line" profile)
     [ "$OPEN" != profile ] || profile_rows
     args+=("" section)
@@ -1858,10 +1867,12 @@ main_menu() {
       left:choice:*) at="$OPEN" OPEN="" NAMING="" ;;
       right:choice:*) ;;
       "enter:$OPEN") OPEN="" ;;
-      undo:*)
-        for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
-        [ "$changed" = 0 ] || STATUS="undid the changes"
+      undo:choice:*)
+        # In the list of the profiles, it undoes all.
+        undo "$OPEN"
+        at="$OPEN" OPEN=""
         ;;
+      undo:*) undo "$PICKED" ;;
       refresh:* | left:launch* | right:launch* | left:doctor | right:doctor | left:page:* | del:*) ;;
       *)
         # Greyed-out rows keep their value until they apply again; their text says why.

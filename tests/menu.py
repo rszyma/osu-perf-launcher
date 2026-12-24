@@ -256,7 +256,7 @@ def list_of_choices():
     m.press("enter", "down")
     assert "› ○ 2 ms" in m.line(), "the cursor is next to the choice"
     m.press("enter")
-    assert "2 ms ●" in m.line() and "● last launch: 1 ms" in m.text() and "○" not in m.text()
+    assert "2 ms ●" in m.line() and "○" not in m.text()
     m.press("u")
     assert m.line() == before
     m.press("enter", "1", "5", "backspace", "7", "enter")
@@ -317,6 +317,35 @@ def sources():
         assert "◉ " + value.split(" ·")[0] in m.line()
     m.press("esc", "esc")
     assert "patched · osu: branch my-branch" in m.line()
+
+
+def undo():
+    m = Launcher(picks={"soundcard": "Fake 0", "period": "64"})
+    m.open("Frames and input", "Fresh input")
+    m.press("right")
+    m.go("Click delay")
+    m.press("right", "u")
+    assert "1 ms" in m.line() and "●" not in m.line(), "undoes the setting"
+    assert re.search(r"Fresh input +off ●", m.text()), "and only this one"
+    m.press("u")
+    assert "nothing changed here" in m.screen.display[1]
+    # In the list too.
+    m.press("right", "enter", "u")
+    assert re.search(r"Click delay +1 ms$", m.line()) and "○" not in m.text()
+    m.press("esc")
+    m.open("Sound", "Sample rate")
+    m.press("right", "right")
+    assert re.search(r"Period size +1.33 ms \(128 frames\) ●", m.text())
+    m.press("u")
+    assert re.search(r"Period size +1.45 ms \(64 frames\)$", m.text(), re.M), "the period too"
+    m.go("Volume", "up")
+    m.press("right", "esc", "u")
+    assert "Sound" in m.line() and "●" not in m.line(), "undoes the group"
+    assert "Frames and input ●" in m.text()
+    m.go("Profile", "up")
+    assert "u undoes all changes" in " ".join(m.text().split())
+    m.press("u")
+    assert "●" not in m.text()
 
 
 def left_and_right():
@@ -457,7 +486,7 @@ def what_is_left_to_build():
 TESTS = [
     launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
-    no_gray_values_extras, no_gray_summaries, list_of_choices, sources,
+    no_gray_values_extras, no_gray_summaries, list_of_choices, sources, undo,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
