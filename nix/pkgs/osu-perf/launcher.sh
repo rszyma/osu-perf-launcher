@@ -236,7 +236,7 @@ In stable, the delay depends on the frame rate. On average, it is half a frame:
 about 0.5 ms at 960 fps, its default from 120 Hz on, 1 ms at 480 fps, its default at 60 Hz, and 4 ms at 120 fps.
 
 Caveats:
-- Hits and hit sounds come later by the same time.
+- It is the same as a slower keyboard: hits and hit sounds come later by the same time.
 - A click slightly too late, when the cursor already leaves the circle, misses more easily.
 - Mouse buttons are not delayed.
 - Needs an osu-framework source with OSU_FRAMEWORK_KEY_DELAY; others ignore it. Versions before 2026-12-24 read 0.5 ms as off."
@@ -659,7 +659,7 @@ about() {
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
-    keydelay) echo "adds latency to key presses, like a slower keyboard, for players who want the timing of stable" ;;
+    keydelay) echo "mimics the timing of stable, which registers key presses slightly late; some players may prefer it" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     fresh) echo "lower and more even input latency, by up to one game update" ;;
@@ -698,6 +698,8 @@ warning() {
       [ "$plays" != 1 ] || warn "the card does not support this sample rate (it supports ${ card_rates_text; })"
       ;;
     deadline:1) deadline_support_text ;;
+    keydelay:0) ;;
+    keydelay:*) warn "adds latency on purpose, to mimic stable" ;;
     pacing:1)
       # osu-framework paces only with OpenGL and without vertical sync.
       case "$OSU_RENDERER" in
@@ -773,11 +775,11 @@ fact() {
     update:*) echo "input waits ${ ms 1 $((v * 2)); } on average" ;;
     slots:1) echo "recommended" ;;
     slots:*) echo "up to $v× the monitor's Hz" ;;
-    keydelay:0) echo "register key presses at once" ;;
-    keydelay:0.5) echo "about like stable at 1000 fps" ;;
-    keydelay:1) echo "about like stable at 480 fps" ;;
-    keydelay:4) echo "about like stable at 120 fps" ;;
-    keydelay:8) echo "about like stable with VSync at 60 Hz" ;;
+    keydelay:0) echo "lowest latency" ;;
+    keydelay:0.5) echo "mimics stable on a display with 120 Hz or more" ;;
+    keydelay:1) echo "mimics stable on a 60 Hz display" ;;
+    keydelay:4) echo "mimics stable at 120 fps" ;;
+    keydelay:8) echo "mimics stable with VSync at 60 Hz" ;;
   esac
 }
 
@@ -1810,7 +1812,7 @@ page_rows() {
     fi
     line="$title $value"
     problem="${ row_warning "$id"; }"
-    if [ "$id" = osu ] || [ "$id" = pacing ]; then
+    if [[ $id == osu || $id == pacing || $id == keydelay ]]; then
       # Short enough for the row.
       line+="${problem:+  $problem}"
       if [ "$id" = pacing ] && [ -n "$problem" ]; then

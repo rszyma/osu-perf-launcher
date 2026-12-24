@@ -460,6 +460,20 @@ def sources():
     assert "patched · osu: branch my-branch" in m.line()
 
 
+def key_delay_warns():
+    m = Launcher()
+    m.open("Frames and input", "Key delay")
+    assert "⚠" not in m.line()
+    m.press("enter")
+    assert re.search("◉ off +lowest latency$", m.line())
+    assert re.search("○ 0.5 ms +mimics stable on a display with 120 Hz or more$", m.text(), re.M)
+    m.press("down", "enter")
+    assert re.search("0.5 ms ● +⚠ adds latency on purpose, to mimic stable$", m.line()), m.line()
+    assert "some players may prefer it" in " ".join(m.text().split())
+    m.press("esc")
+    assert re.search("0.5 ms key delay +⚠$", m.line()) and "to mimic stable" in m.text(), m.line()
+
+
 def undo():
     m = Launcher(picks={"soundcard": "Fake 0", "period": "64"})
     m.open("Frames and input", "Fresh input")
@@ -724,7 +738,7 @@ TESTS = [
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,
     summary_names_the_mesa_fixes_which_are_off, summary_has_the_buffer_of_the_card, card_profiles_are_named_by_their_outputs,
     settings_of_osu_which_turn_off_the_pacing,
-    sources, undo,
+    sources, undo, key_delay_warns,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
