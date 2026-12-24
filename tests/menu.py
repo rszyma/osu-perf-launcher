@@ -1,0 +1,342 @@
+"""Tests the menu of the launcher with key presses in a virtual terminal.
+
+nix, the sound cards and osu! are stand-ins. Run it with `nix flake check`, or one test with
+`python3 tests/menu.py <osu-perf>/bin/osu-perf NAME`.
+"""
+
+import fcntl
+import multiprocessing
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import sys
+import tempfile
+import termios
+import time
+import traceback
+
+import pyte
+
+KEYS = {
+    "up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D",
+    "enter": "\r", "esc": "\x1b", "backspace": "\x7f", "quit": "\x11",
+}  # fmt: skip
+FRAME_END = b"\x1b[?2026l"
+PINK = "ff87d7"
+
+ONE_DOWNLOAD = "this path will be fetched (271.7 MiB download, 900.0 MiB unpacked):\n  /nix/store/x-osu"
+TWO_DOWNLOADS = "these 2 paths will be fetched (1.4 GiB download, 3.0 GiB unpacked):\n  /nix/store/x-a\n  /nix/store/x-b"
+# The pause makes a reader which stops at the first card fail with "Broken pipe".
+CARDS = """if [ "$1" = -l ]; then
+  echo "card 9: Fake [Fake Audio], device 0: ALC257 Analog [ALC257 Analog]"
+  sleep 0.05
+  echo "card 8: DX1 [DX1], device 0: USB Audio [USB Audio]"
+else
+  %s
+fi"""
+RATES = 'echo "RATE: [44100 96000]" >&2'
+BUSY = 'echo "audio open error: Device or resource busy" >&2; exit 1'
+
+
+class Launcher:
+    def __init__(self, osu="source", rows=50, picks=None, nix="", card=RATES, env=None):
+        self.rows, self.nix, self.card, self.env, self.osu = rows, nix, card, env or {}, osu
+        self.home = tempfile.mkdtemp(prefix="osu-perf-test-")
+        self.picks = self.home + "/.local/state/osu-perf-launcher/profiles/default/"
+        os.makedirs(self.picks)
+        for name, value in (picks or {}).items():
+            with open(self.picks + name, "w") as f:
+                f.write(value + "\n")
+        self.start()
+
+    def script(self, name, text):
+        os.makedirs(self.home + "/bin", exist_ok=True)
+        path = f"{self.home}/bin/{name}"
+        with open(path, "w") as f:
+            f.write(f"#!{shutil.which('bash')}\n{text}\n")
+        os.chmod(path, 0o755)
+
+    def start(self):
+        self.script("nix", f"cat >&2 <<'END'\n{self.nix}\nEND")
+        self.script("aplay", CARDS % self.card)
+        self.script("osu!", "env | grep ^ALSAFORCE_; echo OSU RAN")
+        # The launcher puts its own programs first in PATH.
+        with open(LAUNCHER) as f:
+            text = f.read()
+        prog = self.home + "/osu-perf"
+        with open(prog, "w") as f:
+            f.write(text.replace('export PATH="', f'export PATH="{self.home}/bin:', 1))
+        os.chmod(prog, 0o755)
+        self.screen = pyte.Screen(130, self.rows)
+        self.stream = pyte.ByteStream(self.screen)
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            env = {
+                "HOME": self.home, "PATH": os.environ["PATH"], "TERM": "xterm-256color",
+                "LANG": "C.UTF-8", "WAYLAND_DISPLAY": "none",
+                "OSU_PERF_LAUNCHER_DEFAULT_OSU": self.osu, **self.env,
+            }  # fmt: skip
+            time.sleep(0.1)  # until the terminal has its size
+            os.chdir(self.home)
+            os.execve(prog, [prog], env)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, 130, 0, 0))
+        self.wait(lambda: "Launch" in self.text() and "checking" not in self.text())
+
+    def read(self, timeout):
+        """Reads until there is a whole frame and then a short silence."""
+        end, seen = time.time() + timeout, b""
+        while (left := end - time.time()) > 0:
+            quiet = 0.06 if FRAME_END in seen else left
+            if not select.select([self.fd], [], [], min(quiet, left))[0]:
+                return
+            try:
+                data = os.read(self.fd, 65536)
+            except OSError:  # the launcher is gone
+                return
+            seen += data
+            self.stream.feed(data)
+
+    def wait(self, condition):
+        end = time.time() + 20
+        while not condition():
+            assert time.time() < end, "waited too long"
+            self.read(0.2)
+
+    def press(self, *keys):
+        for key in keys:
+            os.write(self.fd, KEYS.get(key, key).encode())
+            self.read(5)
+            assert ": line " not in self.text(), "an error of the script"
+
+    def quit(self):
+        os.write(self.fd, KEYS["quit"].encode())
+        os.waitpid(self.pid, 0)
+        os.close(self.fd)
+
+    def launch(self):
+        self.go("Launch ", "up")
+        self.press("enter")
+
+    def text(self):
+        return "\n".join(line.rstrip() for line in self.screen.display)
+
+    def row(self):
+        """The number of the row with the cursor."""
+        return next(i for i, line in enumerate(self.screen.display) if "›" in line)
+
+    def line(self):
+        return self.screen.display[self.row()].rstrip()
+
+    def go(self, name, key="down"):
+        for _ in range(60):
+            if name in self.line():
+                return
+            self.press(key)
+        raise AssertionError(f"no row {name}")
+
+    def open(self, group, setting):
+        self.go(group)
+        self.press("enter")
+        self.go(setting)
+
+    def saved(self, name):
+        try:
+            with open(self.picks + name) as f:
+                return f.read().strip()
+        except FileNotFoundError:
+            return None
+
+
+def launch_saves_and_quit_does_not():
+    m = Launcher(osu="path")
+    m.open("Graphics", "Display protocol")
+    before = m.line()
+    m.press("right")
+    after = m.line()
+    assert before != after and "●" in after
+    m.quit()
+    assert m.saved("display-protocol") is None
+    m.start()
+    m.open("Graphics", "Display protocol")
+    assert m.line() == before
+    m.press("right")
+    m.launch()
+    m.wait(lambda: "OSU RAN" in m.text())
+    m.start()
+    m.open("Graphics", "Display protocol")
+    assert "●" not in m.text() and m.line() == after.replace(" ●", "")
+
+
+def layout():
+    for rows in (50, 24):
+        m = Launcher(rows=rows)
+        assert m.line().startswith("› Launch")
+        for group in ("osu!", "Graphics", "Sound", "Frames and input", "Extras"):
+            m.go(group)
+            m.press("enter")
+            assert "osu-perf" in m.screen.display[0], "the first line is gone"
+            settings = [line for line in m.screen.display if "│" in line]
+            assert settings and all(line[27] == " " != line[28] for line in settings), "one column"
+            m.press("esc")
+            assert "│" not in m.text() and group in m.line()
+
+
+def only_the_name_is_highlighted():
+    m = Launcher()
+    m.go("Frames and input")
+    m.press("enter")
+    for _ in range(18):
+        m.press("down")
+        line, cells = m.line(), m.screen.buffer[m.row()]
+        name = re.match(r"[› │]*(\S+(?: \S+)*)", line).span(1)
+        pink = [x for x in range(1, len(line)) if line[x] != " " and cells[x].fg == PINK]
+        assert pink and name[0] == pink[0] and pink[-1] < name[1], line
+
+
+def list_of_choices():
+    m = Launcher()
+    m.open("Frames and input", "Click delay")
+    before = m.line()
+    m.press("enter")
+    assert "◉ 1 ms" in m.line() and "○ 2 ms" in m.text()
+    m.press("esc")
+    assert m.line() == before and "○" not in m.text() and "│" in m.text()
+    m.press("enter", "down", "enter")
+    assert "2 ms ●" in m.line() and "● last launch: 1 ms" in m.text() and "○" not in m.text()
+    m.press("u")
+    assert m.line() == before
+    m.press("enter", "1", "5", "backspace", "7", "enter")
+    assert "17 ms ●" in m.line()
+    m.press("enter", "9", "9", "enter")
+    assert "type a number, 0 to 20 ms" in m.screen.display[1] and "99" in m.line()
+
+
+def left_and_right():
+    m = Launcher()
+    m.open("Frames and input", "Fresh input")
+    m.press("enter")
+    assert "off ●" in m.line(), "Enter switches what is on or off"
+    m.go("Click delay")
+    for _ in range(8):
+        m.press("left")
+    assert " off " in m.line(), "stops at the smallest"
+    # Presses which arrive together all count, also another key after them.
+    os.write(m.fd, (KEYS["right"] * 3 + KEYS["up"]).encode())
+    m.wait(lambda: "Update rate" in m.line())
+    assert re.search(r"Click delay +4 ms", m.text())
+
+
+def sound_needs_a_device():
+    m = Launcher(osu="path", picks={"rate": "96000", "period": "64"})
+    m.go("Sound")
+    m.press("enter")
+    for name in ("Card profile", "Volume", "Sample rate", "Period size", "Buffer"):
+        m.go(name)
+        before = m.line()
+        m.press("enter", "right")
+        assert m.line() == before and "—" in before and "Only with an ALSA device" in m.text()
+    m.launch()
+    m.wait(lambda: "OSU RAN" in m.text())
+    assert "ALSAFORCE_" not in m.text() and m.saved("period") == "64"
+    # The variables work without one.
+    m = Launcher(osu="path", env={"ALSAFORCE_PERIOD": "128"})
+    m.launch()
+    m.wait(lambda: "OSU RAN" in m.text())
+    assert "ALSAFORCE_PERIOD=128" in m.text()
+
+
+def sound_with_a_device():
+    m = Launcher(picks={"soundcard": "Fake 0"})
+    m.open("Sound", "ALSA device")
+    assert "Fake,0 · Fake Audio: ALC257 Analog" in m.line()
+    m.press("enter")
+    assert "○ DX1,0" in m.text() and "○ as set in osu" in m.text()
+    m.press("esc")
+    m.go("Sample rate")
+    m.press("enter")
+    assert re.search(r"◉ 44100 Hz +osu default · ✔ supported", m.text())
+    assert re.search(r"○ 192000 Hz +⚠ not supported", m.text())
+    m.press("esc")
+    m.go("Buffer")
+    assert "20 ms · osu default" in m.line()
+    m.go("Period size", "up")
+    assert "10 ms · osu default" in m.line()
+    m.press("left")
+    assert "5.80 ms (256 frames) ●" in m.line()
+    m.press("enter")
+    lengths = [float(x) for x in re.findall(r"[○◉] ([\d.]+) ms", m.text())]
+    assert len(lengths) == 7 and lengths == sorted(lengths), lengths
+    m.press("1", "2", "8")
+    assert "2.90 ms (128 frames)" in m.text(), "tells the length of what is typed"
+    m.press("enter")
+    m.go("Buffer")
+    assert "5.80 ms (2 periods)" in m.line()
+
+
+def sample_rate_of_the_card():
+    picks = {"soundcard": "Fake 0", "rate": "48000"}
+    # A busy card does not tell its rates.
+    for card in (RATES, BUSY):
+        m = Launcher(osu="path", picks=picks, card=card)
+        m.launch()
+        m.wait(lambda: "OSU RAN" in m.text())
+        assert "ALSAFORCE_RATE=48000" in m.text()
+    m = Launcher(osu="path", picks={**picks, "rate": "192000"})
+    m.launch()
+    assert "does not play 192000 Hz (it plays 44100-96000 Hz)" in m.text()
+
+
+def what_is_left_to_build():
+    for nix, text in (("", "✔ ready"), (ONE_DOWNLOAD, "↓ download 271.7 MiB"), (TWO_DOWNLOADS, "↓ download 1.4 GiB")):
+        m = Launcher(nix=nix)
+        assert re.search(f"Launch +{text}$", m.text(), re.M), text
+        # Also after the help was drawn.
+        m.go("Sound")
+        m.press("enter", "esc")
+        assert re.search(f"Launch +{text}$", m.text(), re.M), text
+
+
+TESTS = [
+    launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted, list_of_choices,
+    left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
+    what_is_left_to_build,
+]  # fmt: skip
+
+
+def run(name):
+    """Runs a test -> its error, or nothing."""
+    started = []
+    start = Launcher.start
+
+    def keep(self):
+        started.append(self)
+        start(self)
+
+    Launcher.start = keep
+    try:
+        globals()[name]()
+    except Exception:
+        screen = started[-1].text().rstrip() if started else ""
+        return f"{traceback.format_exc()}\nThe screen:\n{screen}\n"
+    finally:
+        for m in started:
+            try:
+                os.kill(m.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            shutil.rmtree(m.home, ignore_errors=True)
+    return ""
+
+
+if __name__ == "__main__":
+    LAUNCHER = sys.argv[1]
+    names = sys.argv[2:] or [test.__name__ for test in TESTS]
+    with multiprocessing.get_context("fork").Pool(min(len(names), os.cpu_count() or 1)) as pool:
+        errors = pool.map(run, names, chunksize=1)
+    for name, error in zip(names, errors):
+        print(f"{'FAIL' if error else 'ok  '} {name}\n{error}", end="" if error else "")
+    sys.exit(any(errors))
