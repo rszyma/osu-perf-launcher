@@ -610,6 +610,23 @@ def notes_of_the_profiles():
     assert re.search(r"○ default +patched Mesa$", m.text(), re.M) and re.search("◉ giga +Fake,0", m.line())
 
 
+def notes_leave_out_what_all_profiles_have():
+    m = Launcher(picks={"mesa-fix": "on", "gamemode": "1", "click-delay": "3"})
+    m.go("Profile")
+    m.press("enter")
+    assert re.search("◉ default$", m.line()), "nothing to tell it apart from"
+    m.go("copy…")
+    m.press("enter", *"two", "enter")
+    m.open("Frames and input", "Click delay")
+    m.press("right", "esc")
+    m.go("Profile", "up")
+    m.press("enter")
+    assert re.search("◉ two +4 ms click delay$", m.line()), m.line()
+    assert re.search("○ default +3 ms click delay$", m.text(), re.M)
+    m.press("r", "x", "enter")
+    assert re.search("◉ twox +4 ms click delay$", m.line()), m.line()
+
+
 def rename_a_profile():
     m = Launcher(picks={"display-protocol": "x11"})
     folder = os.path.dirname(os.path.dirname(m.picks))
@@ -677,7 +694,8 @@ TESTS = [
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
-    profiles, notes_of_the_profiles, rename_a_profile, what_is_left_to_build,
+    profiles, notes_of_the_profiles, notes_leave_out_what_all_profiles_have,
+    rename_a_profile, what_is_left_to_build,
 ]  # fmt: skip
 
 

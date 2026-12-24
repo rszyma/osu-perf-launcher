@@ -1264,13 +1264,38 @@ profile_note() {
 }
 declare -A PROFILE_NOTES=() # while the list is open
 
+# note_profiles NAME...: fills PROFILE_NOTES. What all profiles have in common is left out, as it
+# does not tell them apart.
+note_profiles() {
+  local name part note rest
+  local -A count=()
+  for name in "$@"; do
+    note="${ profile_note "$name"; }"
+    PROFILE_NOTES[$name]="$note"
+    rest="${note:+$note · }"
+    while [ -n "$rest" ]; do
+      part="${rest%% · *}" rest="${rest#* · }"
+      count[$part]=$((${count[$part]:-0} + 1))
+    done
+  done
+  for name in "$@"; do
+    note="" rest="${PROFILE_NOTES[$name]:+${PROFILE_NOTES[$name]} · }"
+    while [ -n "$rest" ]; do
+      part="${rest%% · *}" rest="${rest#* · }"
+      [ "${count[$part]}" = "$#" ] || note+="${note:+ · }$part"
+    done
+    PROFILE_NOTES[$name]="$note"
+  done
+}
+
 # Adds the profiles to the args of main_menu, below the row of the profile.
 profile_rows() {
   local name mark pad i keys=() names=() notes=() marks=() width=0 profiles=()
   pad="${ printf "%24s" "";}"
   mapfile -t profiles < <(list_profiles)
   for name in "${profiles[@]}"; do
-    [ -n "${PROFILE_NOTES[$name]+x}" ] || PROFILE_NOTES[$name]="${ profile_note "$name"; }"
+    # Not for each frame. A renamed profile has none yet.
+    [ -n "${PROFILE_NOTES[$name]+x}" ] || note_profiles "${profiles[@]}"
     mark="$GRAY○"$'\e[0m '
     [ "$name" != "$PROFILE" ] || mark="◉ "
     keys+=("$name") names+=("$name") notes+=("${PROFILE_NOTES[$name]}") marks+=("$mark")
