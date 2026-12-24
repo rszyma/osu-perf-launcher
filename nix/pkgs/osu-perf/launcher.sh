@@ -579,7 +579,7 @@ label() {
     cardprofile:name:*) echo "${PROFILE_DESC[${2#name:}]:-${2#name:}}" ;;
     volume:desktop) echo "desktop volume" ;;
     volume:*) echo "$2%" ;;
-    *_src:locked) echo default ;;
+    *_src:locked) echo bundled ;;
     *_src:github) echo newest ;;
     *_src:branch:*) echo "branch ${2##*@}" ;;
     *_src:tree:*) echo "local files" ;;
@@ -1619,6 +1619,8 @@ page_rows() {
     # A greyed-out row has no value to show: its setting is not used.
     if visible "$id"; then
       value="${ label "$id" "${VAL[$id]}"; }"
+      # The usual source needs no name here.
+      [[ $id != *_src || ${VAL[$id]} != locked ]] || value="${ src_from "$id" locked; }"
     elif [ "$id" = periods ] && visible period; then
       # osu asks for 10 ms, and BASS makes it at least two periods.
       value="$((2 * DEFAULT_PERIOD_MS)) ms · osu default"
@@ -1629,7 +1631,7 @@ page_rows() {
     if visible "$id"; then
       value="${ value_color "$id" "${VAL[$id]}"; }$value"$'\e[0m'
       [ "${VAL[$id]}" != unset ] || value+="$GRAY · osu default"$'\e[0m'
-      [[ $id != *_src || ${VAL[$id]} == ref:* ]] || value+="$GRAY · ${ src_from "$id" "${VAL[$id]}"; }"$'\e[0m'
+      [[ $id != *_src || ${VAL[$id]} == ref:* || ${VAL[$id]} == locked ]] || value+="$GRAY · ${ src_from "$id" "${VAL[$id]}"; }"$'\e[0m'
       [ "$id" != device ] || [ -z "${DEVICE_NAME[${VAL[$id]}]:-}" ] || value+="$GRAY · ${DEVICE_NAME[${VAL[$id]}]}"$'\e[0m'
       [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || value+=" "$'\e[33m●\e[0m'
     fi

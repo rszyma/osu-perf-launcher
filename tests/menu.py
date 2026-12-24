@@ -270,9 +270,9 @@ def sources():
     subprocess.run(["git", "init", "-q", "-b", "my-branch", clone], check=True)
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "t"], check=True)
     m.open("osu! ", "osu source")
-    assert re.search(r"default · github:\S+/osu/[0-9a-f]{7}$", m.line())
+    assert re.search(r"osu source +github:\S+/osu/[0-9a-f]{7}$", m.line())
     m.press("enter")
-    assert re.search(r"› ◉ default +github:\S+/osu/[0-9a-f]{7}$", m.line())
+    assert re.search(r"› ◉ bundled +github:\S+/osu/[0-9a-f]{7}$", m.line())
     assert re.search(r"○ newest +github:\S+/osu/\S+", m.text())
     for name, value in (("local files…", "local files · ~/osu ●"), ("local branch…", "branch my-branch · ~/osu ●")):
         m.go(name)
