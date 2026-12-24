@@ -1250,7 +1250,7 @@ lines_for() {
     else
       # Radio buttons: the current value is the filled one.
       if [ "$k" = "${VAL[$id]}" ]; then mark="◉ "; else mark="○ "; fi
-      LINES_OUT+=("$(printf "%s%-*s  %s" "$mark" "$width" "$(label "$id" "$k")" "$(describe "$id" "$k")")")
+      LINES_OUT+=("$(printf "%s%-*s  %s" "$mark" "$width" "$(label "$id" "$k")" "$GRAY$(describe "$id" "$k")"$'\e[0m')")
       [[ $ESTIMATED_IDS == *" $id "* ]] || continue
       # osu from PATH builds nothing.
       [ "$id:$k" != osu:path ] || continue
@@ -1294,69 +1294,79 @@ ask_branch() {
   choose "Branch of $(tilde "$1"), newest first" "$2" "${args[@]}"
 }
 
-# Lets the user pick a value for ID; Esc keeps the old one.
-edit() {
-  local id="$1" keys=() args=() i typed what path kind at
+# The setting whose choices show below its row, those choices, and whether its help shows too.
+OPEN="" OPEN_KEYS=() OPEN_HELP=0
+
+# Shows the choices of ID in the menu, with the cursor on the current one.
+open_choices() {
+  local id="$1" k
   if lock "$id" >/dev/null; then
     STATUS="${TITLE[$id]}: $(lock "$id")"
     return
   fi
-  update_card_rates
   [ "$id" != cardprofile ] || PROFILES_OF=""
   update_card_profiles
-  mapfile -t keys < <(choices "$id")
-  [[ $ESTIMATED_IDS != *" $id "* ]] || estimate_choices "$id" "${keys[@]}"
-  # The list is drawn again as the checks of its choices finish.
-  at="${VAL[$id]}"
-  while :; do
-    lines_for "$id" "${keys[@]}"
-    args=()
-    for i in "${!keys[@]}"; do
-      args+=("${LINES_OUT[i]}" "${keys[i]}")
-    done
-    [ -z "${RANGE[$id]:-}" ] || args+=("  type a value (${RANGE[$id]})" "<typed>")
-    MENU_POLL=estimate_poll
-    menu "↑↓ move • enter pick • esc back" "${TITLE[$id]}"$'\n\n'"${HELP[$id]}"$'\n' "$at" "${args[@]}" || {
-      MENU_POLL=""
-      return 0
-    }
-    MENU_POLL=""
-    at="$PICKED"
-    [ "$ACTION" != enter ] || break
-  done
+  mapfile -t OPEN_KEYS < <(choices "$id")
+  [[ $ESTIMATED_IDS != *" $id "* ]] || estimate_choices "$id" "${OPEN_KEYS[@]}"
+  OPEN="$id" OPEN_HELP=0 at="choice:${OPEN_KEYS[0]:-}"
+  for k in "${OPEN_KEYS[@]}"; do [ "$k" != "${VAL[$id]}" ] || at="choice:$k"; done
+}
+
+# Adds the choices of the open setting to the args of main_menu.
+choice_rows() {
+  local i line
+  lines_for "$OPEN" "${OPEN_KEYS[@]}"
+  for i in "${!OPEN_KEYS[@]}"; do args+=("      ${LINES_OUT[i]}" "choice:${OPEN_KEYS[i]}"); done
+  [ -z "${RANGE[$OPEN]:-}" ] || args+=("        type a value (${RANGE[$OPEN]})" "choice:<typed>")
+  if [ "$OPEN_HELP" = 0 ]; then
+    args+=("      $GRAY▸ about this setting"$'\e[0m' about)
+    return
+  fi
+  args+=("      $GRAY▾ about this setting"$'\e[0m' about)
+  # The cursor can go to each line, to scroll in a small terminal.
+  i=0
+  while IFS= read -r line; do
+    args+=("        $GRAY$line"$'\e[0m' "about:$i")
+    i=$((i + 1))
+  done <<<"${HELP[$OPEN]}"
+}
+
+# Sets ID to one of its choices, and asks for what it needs. Fails if the old value stays.
+pick_choice() {
+  local id="$1" typed what path kind PICKED="$2"
   case "$id:$PICKED" in
     *:"<typed>")
-      typed="$(gum input --header="${TITLE[$id]} (${RANGE[$id]})" --value="${VAL[$id]/#unset/}")" || return 0
+      typed="$(gum input --header="${TITLE[$id]} (${RANGE[$id]})" --value="${VAL[$id]/#unset/}")" || return 1
       if ! check "$id" "$typed"; then
         STATUS="\"$typed\" is not a ${WHAT[$id]} in ${RANGE[$id]}"
-        return
+        return 1
       fi
       PICKED="$typed"
       ;;
     *_src:"<ref>")
       typed="${VAL[$id]#ref:}"
       [[ ${VAL[$id]} == ref:* ]] || typed="$(original_ref "$(src_input "$id")")" || typed=""
-      typed="$(gum input --header="${TITLE[$id]}: a flake ref, e.g. github:owner/repo/branch or git+file:///path" --value="$typed")" || return 0
+      typed="$(gum input --header="${TITLE[$id]}: a flake ref, e.g. github:owner/repo/branch or git+file:///path" --value="$typed")" || return 1
       if ! check "$id" "ref:$typed"; then
         STATUS="\"$typed\" is not a flake ref"
-        return
+        return 1
       fi
       PICKED="ref:$typed"
       ;;
     prefix:"<cmd>")
       typed="${VAL[$id]#cmd:}"
       [ "$typed" != none ] || typed=""
-      typed="$(gum input --header="${TITLE[$id]}: osu's command goes after it, e.g. mangohud" --value="$typed")" || return 0
+      typed="$(gum input --header="${TITLE[$id]}: osu's command goes after it, e.g. mangohud" --value="$typed")" || return 1
       if ! check "$id" "cmd:$typed"; then
         STATUS="${TITLE[$id]}: no command typed; pick none to start osu without one"
-        return
+        return 1
       fi
       PICKED="cmd:$typed"
       ;;
     *_src:"<"*)
       kind="$PICKED"
       if [ "$id" = osu_src ]; then what=osu; else what=osu-framework; fi
-      ask_clone "$what" "${FILE[$id]}-clone" || return 0
+      ask_clone "$what" "${FILE[$id]}-clone" || return 1
       path="$PICKED"
       if [ "$kind" = "<tree>" ]; then
         PICKED="tree:$path"
@@ -1364,7 +1374,7 @@ edit() {
         # The cursor starts on the current branch, if it is of the same clone.
         typed=""
         [[ ${VAL[$id]} != "branch:$path@"* ]] || typed="${VAL[$id]##*@}"
-        ask_branch "$path" "$typed" || return 0
+        ask_branch "$path" "$typed" || return 1
         PICKED="branch:$path@$PICKED"
       fi
       ;;
@@ -1564,11 +1574,12 @@ page_rows() {
     [ -z "$problem" ] || line+="  $problem"
     if lock "$id" >/dev/null; then line+="  (fixed: $(lock "$id"))"; fi
     args+=("$line" "$id")
+    [ "$OPEN" != "$id" ] || choice_rows
   done
 }
 
 # Shows the menu until the user picks Launch; fails on Ctrl+Q. Each group of settings opens below
-# its row, one at a time.
+# its row, one at a time, and so do the choices of a setting.
 # The cursor starts on Launch, so Enter builds and starts osu with the remembered picks.
 main_menu() {
   local quitting=0 shown=0 page="" id other section=() args=() line header problem at=launch pad changed hint title arrow
@@ -1654,7 +1665,8 @@ main_menu() {
     STATUS=""
     MENU_POLL=estimate_poll
     hint="↑↓ move • enter open"
-    [ -z "$page" ] || hint="↑↓ move • ←→ change • enter pick • esc close"
+    [ -z "$page" ] || hint="↑↓ move • ←→ change • enter open • esc close"
+    [ -z "$OPEN" ] || hint="↑↓ move • enter pick • esc close"
     [ "$changed" = 0 ] || hint+=" • s save • u undo"
     hint+=" • ctrl+q quit"
     # Keys pressed before the first frame, such as Enter while nix still downloads the launcher,
@@ -1669,7 +1681,10 @@ main_menu() {
       [ "$PICKED" = "$at" ] || quitting=0
       at="$PICKED"
       # Esc is easy to press once too often on the way back from a list.
-      if [ "$ACTION" != quit ] && [ -n "$page" ]; then
+      if [ "$ACTION" != quit ] && [ -n "$OPEN" ]; then
+        at="$OPEN" OPEN="" quitting=0
+        continue
+      elif [ "$ACTION" != quit ] && [ -n "$page" ]; then
         at="page:$page" page="" quitting=0
         continue
       elif [ "$ACTION" != quit ]; then
@@ -1703,9 +1718,14 @@ main_menu() {
         printf "\nPress Enter to go back to the launcher.\n" >&2
         read -r _ || true
         ;;
-      enter:profile) profile_menu ;;
-      "enter:page:$page" | "left:page:$page") page="" ;;
-      enter:page:* | right:page:*) page="${PICKED#page:}" ;;
+      enter:profile) OPEN="" && profile_menu ;;
+      "enter:page:$page" | "left:page:$page") page="" OPEN="" ;;
+      enter:page:* | right:page:*) page="${PICKED#page:}" OPEN="" ;;
+      enter:choice:*) if pick_choice "$OPEN" "${PICKED#choice:}"; then at="$OPEN" OPEN=""; fi ;;
+      left:choice:* | left:about*) at="$OPEN" OPEN="" ;;
+      enter:about* | right:about) OPEN_HELP=$((1 - OPEN_HELP)) at=about ;;
+      right:choice:* | right:about:*) ;;
+      "enter:$OPEN") OPEN="" ;;
       save:* | enter:save) save_picks ;;
       undo:*)
         for id in "${IDS[@]}"; do VAL[$id]="${SAVED[$id]}" ORIGIN[$id]="${SAVED_ORIGIN[$id]}"; done
@@ -1717,7 +1737,7 @@ main_menu() {
         if ! visible "$PICKED"; then
           :
         elif [ "$ACTION" = enter ]; then
-          edit "$PICKED"
+          open_choices "$PICKED"
         elif [ "$ACTION" = left ]; then
           cycle "$PICKED" -1 2>"$errors"
         else
