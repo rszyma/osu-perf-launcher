@@ -46,6 +46,28 @@ So the typical delay is about a quarter of one refresh.
 
 This time does not include the keyboard, the mouse, and the response time of the display.
 
+## An integrated GPU is enough, and recommended
+
+osu! can run with low latency on the integrated GPU of the CPU.
+All results here come from integrated GPUs.
+
+In the example above, the GPU typically needed 0.84 ms to draw a frame, and at most 1.08 ms for 99 % of the frames.
+So with frame pacing, even an infinitely fast graphics card would save less than a millisecond on a typical frame.
+A dedicated graphics card makes sense for osu! only if you want very many frames per second, and frame pacing removes the need for them.
+
+If your computer has both, we recommend to run osu! on the integrated GPU, with the display connected to it:
+
+- A dedicated graphics card uses more power, for almost no gain.
+- If osu! runs on one GPU and the display is connected to the other, each frame has to be copied between them.
+  In our test, this made the compositor start each frame more than 1 ms earlier, which adds as much latency.
+
+The numbers of that test, on the desktop at 180 Hz with the display on the integrated GPU:
+
+| osu! runs on | Work of the compositor per frame | It starts before the refresh by |
+|---|---|---|
+| the NVIDIA card (each frame is copied and composited) | about 1.65 ms | 2.6 to 3 ms |
+| the integrated GPU (shown directly) | 0.03 to 0.2 ms | 1.15 to 1.3 ms |
+
 ## The main caveat: stutter
 
 Frame pacing depends more on a well configured system than a very high frame rate does.
@@ -83,7 +105,7 @@ So far, the frame pacing was tested on two computers, both with NixOS, Linux 7.3
 | GPU | AMD Radeon Vega, integrated in the CPU | AMD Radeon, integrated in the CPU |
 | Display | the internal one, 1920x1080 at 45 Hz (a custom mode) | an external one on HDMI, 1920x1080 at 180 Hz and 60 Hz |
 
-NVIDIA and Intel GPUs are not tested yet.
+Intel GPUs, and displays connected to an NVIDIA card, are not tested yet.
 Results from other hardware are welcome.
 
 ## Why this is not in osu!
