@@ -193,19 +193,19 @@ declare -A HELP=(
 - lazer-tracking is ppy's official build of the newest osu!lazer release, repackaged by the lazer-tracking flake; it submits scores. For comparison: only the audio settings apply to it.
 - patched is unofficial: osu and osu-framework with the latency patches, from the sources in the rows below, built here (1-2 minutes after a change).
 It can log in, but its scores are not submitted, so they give no pp."
-  [osu_src]="Where the osu code comes from. The first choice builds the newest commit of the branch in flake.lock, without a relock;
+  [osu_src]="The first choice builds the newest commit of the branch in flake.lock, without a relock;
 the second builds the commit in flake.lock.
 A local clone builds a branch of it as committed; its working tree also takes uncommitted changes of tracked files.
 A flake ref builds what it names, e.g. github:owner/repo/branch."
-  [fw_src]="Where the osu-framework code comes from, as for osu."
-  [mesa]="Mesa for osu only, with the fixes picked in the rows below (see PERF_RESEARCH.md). Building it takes 5-20 minutes.
+  [fw_src]="The same choices as for the osu source."
+  [mesa]="Building it takes 5-20 minutes.
 It comes from a pinned nixpkgs, so it rebuilds rarely, and its version can be older than the system's Mesa. That does no harm:
 it brings its own libraries, and the kernel and the compositor interfaces are stable. To measure a fix, compare it with both fixes off
 (stock Mesa of the same version), not with this row off (the system's Mesa)."
-  [mesa_trim]="Against 1-frame stutters with direct scanout on AMD: Mesa frees spare buffers after 20 frames, and each new buffer costs a copy
+  [mesa_trim]="Mesa frees spare buffers after 20 frames, and each new buffer costs a copy
 on its first direct scanout, which can make the compositor miss a vblank. With the fix, spare buffers stay until unused for 60 s."
-  [mesa_scanout]="So that osu is scanned out directly at all on compositors with linux-dmabuf v6 (e.g. niri), whose hints Mesa ignores,
-and on AMD iGPUs without displayable DCC (e.g. Ryzen 7000/9000 desktop graphics).
+  [mesa_scanout]="It helps with compositors with linux-dmabuf v6 (e.g. niri), whose hints Mesa ignores, and with AMD iGPUs without
+displayable DCC.
 Without it, the compositor can composite each frame of fullscreen osu on Wayland."
   [device]="A picked card is set as osu's output device before it starts, and PipeWire lets go of the card while osu runs.
 Nothing else can play on it until the game closes.
@@ -231,18 +231,14 @@ A rate the card does not support falls back to another one, which can be worse
 The latency comes from the buffer (the row below), a whole number of periods.
 At default, osu keeps its own period and buffer, and the buffer row does not apply."
   [periods]="The buffer, in periods of the period size above. osu keeps it nearly full, so hit sounds wait about its length.
-Fewer periods play hit sounds sooner, but can crackle or pop, sometimes only under CPU load and as rarely as once a minute or two:
-play a few full maps before you keep a setting. Almost all cards need at least 2: with 1 there is nothing to play while
+Crackles can come only under CPU load, and as rarely as once a minute or two: play a few full maps before you keep a setting. Almost all cards need at least 2: with 1 there is nothing to play while
 the game writes."
-  [video]="Whether osu talks to the compositor with Wayland, or with X11 through Xwayland (or xwayland-satellite).
-Without this setting the release lets its SDL pick, which can be X11 even on Wayland. X11 is mainly to compare, and a fallback when Wayland breaks.
+  [video]="Without this setting the release lets its SDL pick, which can be X11 even on Wayland. X11 is mainly to compare, and a fallback when Wayland breaks.
 The patched Mesa and the frame pacing apply only on Wayland: on X11, osu uses GLX with the system's Mesa."
-  [update]="Higher rates make input wait less for the next frame, at the cost of more CPU and GPU time.
+  [update]="Input waits less for the next frame then.
 With a frame limiter of Unlimited, or a limit at or above this rate, each frame is also drawn right away.
 Only the patched build reads it."
-  [keydelay]="Registers keyboard clicks slightly late, just like stable, so that hits feel the same as there.
-
-Stable reads the keys and the cursor together, once per frame. So it judges a click where the cursor is slightly after the key press,
+  [keydelay]="Stable reads the keys and the cursor together, once per frame. So it judges a click where the cursor is slightly after the key press,
 and a click slightly too early, while the cursor still moves to the circle, can hit. Lazer judges it where the cursor was at the press.
 
 In stable, the delay depends on the frame rate. On average, it is half a frame:
@@ -253,9 +249,7 @@ Caveats:
 - A click slightly too late, when the cursor already leaves the circle, misses more easily.
 - Mouse buttons are not delayed.
 - Needs an osu-framework source with OSU_FRAMEWORK_KEY_DELAY; others ignore it."
-  [pacing]="A better VSync, with latency comparable to 1000 fps or more.
-
-With it enabled, osu measures how long frames take to render,
+  [pacing]="With it enabled, osu measures how long frames take to render,
 and based on this, times each next frame to finish just before the compositor needs it.
 
 Advantages:
@@ -312,12 +306,12 @@ Other compositors ignore it, and the pacer works as with it off."
 
 The file grows by about 100 MB per hour at 180 Hz. osu empties it at each start, so only the last session stays.
 Needs an osu-framework source with OSU_FRAMEWORK_FRAME_LOG; others ignore it."
-  [gamemode]="gamemoded applies the settings of its config while osu runs, for example the CPU governor.
+  [gamemode]="Its config tells which settings, for example the CPU governor.
 Its renice and ioprio settings also apply to osu.
 
 It is off by default, because gamemode's default config can pin osu to a few CPU cores.
 \`osu-perf doctor\` shows the config, and which cores osu got."
-  [prefix]="A command which starts osu, for example mangohud, taskset -c 2-5, or env VAR=value.
+  [prefix]="For example taskset -c 2-5, or env VAR=value.
 osu's command goes after it as its arguments, as with %command% in Steam's launch options:
 
 COMMAND gamemoderun alsaforce -- osu! ARGS (gamemoderun only with the Gamemode row on).
@@ -636,7 +630,7 @@ about() {
     period) echo "smaller plays hit sounds sooner; too small can crackle" ;;
     periods) echo "fewer plays hit sounds sooner; too few can crackle" ;;
     update) echo "higher lowers input latency, for more CPU and GPU time" ;;
-    keydelay) echo "registers keyboard clicks slightly late, just like stable" ;;
+    keydelay) echo "registers keyboard clicks slightly late, just like stable, so that hits feel the same as there" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
     fresh) echo "lower and more even input latency, by up to one game update" ;;
@@ -1632,19 +1626,19 @@ page_rows() {
     # Padded by characters: printf pads by bytes.
     title="${ROW_TITLE[$id]:-${TITLE[$id]}}"
     title="$RAIL$title${ printf "%*s" "$((23 - ${#title}))" ""; }"
+    text="${ about "$id"; }"
+    [[ $text == osu* ]] || text="${text^}"
     # Rows which the other picks make unused stay, greyed out, so rows do not come and go.
     if ! visible "$id"; then
       line="$title $value"
-      text="${ unused_because "$id"; }"
-      MENU_ABOUT[$id]="${text^}"$'\n\n'"$GRAY${HELP[$id]}"
+      problem="${ unused_because "$id"; }"
+      MENU_ABOUT[$id]="${problem^}"$'\n\n'"$GRAY$text"$'\n\n'"${HELP[$id]}"
       args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
       continue
     fi
     line="$title $value"
     problem="${ row_warning "$id"; }"
     [[ $problem != *⚠* ]] || line+="  "$'\e[33m⚠\e[0m'
-    text="${ about "$id"; }"
-    [[ $text == osu* ]] || text="${text^}"
     # First, as a small window cuts the end.
     [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || text=$'\e[33m●\e[0m '"last launch: ${ saved_label "$id"; }"$'\e[0m\n'"$text"
     MENU_ABOUT[$id]="$text${problem:+$'\n'$problem}"
