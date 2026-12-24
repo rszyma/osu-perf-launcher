@@ -1034,11 +1034,18 @@ impl View<'_> {
         }
     }
 
+    /// How to change the setting which made the GPU slow. If the settings were good, how to look further.
     fn gpu_tip(&self) -> String {
+        if self.gpu_suspect(self.clocks_during(Cause::Gpu)).is_none() {
+            return WATCH_TIP.to_owned();
+        }
         self.tip_of("GPU clocks", GPU_TIP)
     }
 
     fn cpu_tip(&self) -> String {
+        if self.cpu_suspect(self.clocks_during(Cause::Cpu)).is_none() {
+            return WATCH_TIP.to_owned();
+        }
         self.tip_of("CPU clocks", CPU_TIP)
     }
 

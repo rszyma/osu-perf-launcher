@@ -1476,8 +1476,28 @@ mod tests {
             lines.join("\n")
         };
         // gamemode sets the governor back when the game closes.
-        assert!(!shown(&recording.replace(slow, fast), slow).contains("clocks up slowly"));
-        assert!(shown(&recording, fast).contains("clocks up slowly"));
+        let good = shown(&recording.replace(slow, fast), slow);
+        assert!(!good.contains("clocks up slowly") && !good.contains("scaling_governor"));
+        let bad = shown(&recording, fast);
+        assert!(bad.contains("clocks up slowly") && bad.contains("scaling_governor"));
+
+        // The clock can also drop with good settings, for example from heat.
+        let mut second = 0;
+        let mut dropped = String::new();
+        for line in recording.replace(slow, fast).lines() {
+            let clocks = line.starts_with("{\"clocks\"");
+            second += u32::from(clocks);
+            let slower = clocks && second == 7;
+            let line = if slower {
+                line.replace("5200", "2500")
+            } else {
+                line.to_owned()
+            };
+            dropped += &(line + "\n");
+        }
+        let dropped = shown(&dropped, slow);
+        assert!(dropped.contains("it ran at 2,500 MHz"), "{dropped}");
+        assert!(!dropped.contains("scaling_governor"));
     }
 
     /// The recording as an osu! writes it which tells neither late frames nor what it does.
