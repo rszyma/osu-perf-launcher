@@ -232,8 +232,9 @@ Only the patched build reads it."
   [keydelay]="Stable reads the keys and the cursor together, once per frame. So it judges a click where the cursor is slightly after the key press,
 and a click slightly too early, while the cursor still moves to the circle, can hit. Lazer judges it where the cursor was at the press.
 
-In stable, the delay depends on the frame rate. On average, it is half a frame:
-about 0.5 ms at 960 fps, its default from 120 Hz on, 1 ms at 480 fps, its default at 60 Hz, and 4 ms at 120 fps.
+In stable, the delay is half a frame on average, so it depends on your fps there:
+- Unlimited, often 1000 to 2000 fps or more: 0.5 to 0.25 ms or less. Both 0.5 ms and off are close to it.
+- The default limiter: 0.5 ms on a display with 120 Hz or more (960 fps), 1 ms at 60 Hz (480 fps).
 
 Caveats:
 - It is the same as a slower keyboard: hits and hit sounds come later by the same time.
@@ -776,10 +777,10 @@ fact() {
     slots:1) echo "recommended" ;;
     slots:*) echo "up to $v× the monitor's Hz" ;;
     keydelay:0) echo "lowest latency" ;;
-    keydelay:0.5) echo "mimics stable on a display with 120 Hz or more" ;;
-    keydelay:1) echo "mimics stable on a 60 Hz display" ;;
+    keydelay:0.5) echo "mimics stable at about 1000 fps" ;;
+    keydelay:1) echo "mimics stable at about 500 fps" ;;
     keydelay:4) echo "mimics stable at 120 fps" ;;
-    keydelay:8) echo "mimics stable with VSync at 60 Hz" ;;
+    keydelay:8) echo "mimics stable at 60 fps" ;;
   esac
 }
 

@@ -466,7 +466,7 @@ def key_delay_warns():
     assert "⚠" not in m.line()
     m.press("enter")
     assert re.search("◉ off +lowest latency$", m.line())
-    assert re.search("○ 0.5 ms +mimics stable on a display with 120 Hz or more$", m.text(), re.M)
+    assert re.search("○ 0.5 ms +mimics stable at about 1000 fps$", m.text(), re.M)
     m.press("down", "enter")
     assert re.search("0.5 ms ● +⚠ adds latency on purpose, to mimic stable$", m.line()), m.line()
     assert "some players may prefer it" in " ".join(m.text().split())
