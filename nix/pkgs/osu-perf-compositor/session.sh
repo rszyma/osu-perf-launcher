@@ -1,4 +1,5 @@
-# Runs inside of niri: sets the refresh rate, opens the launcher, and quits niri after it.
+# Runs inside of niri: sets the refresh rate, opens the launcher on the fastest output, and quits
+# niri after it.
 
 quit() {
   niri msg action quit --skip-confirmation
@@ -20,6 +21,27 @@ if ! grep -qsE '^[[:space:]]*output[[:space:]]' "$config"; then
     while IFS=$'\t' read -r name mode; do
       niri msg output "$name" mode "$mode" </dev/null || true
     done
+fi
+
+# New windows open on the focused output, at first the one that niri sorts first, so focus the
+# fastest one. osu! goes to fullscreen on SDL's first display, which is the largest one without
+# the hint.
+hz='.[] | select(.current_mode != null)
+  | [.name, (.modes[.current_mode].refresh_rate / 1000 | round)] | @tsv'
+mapfile -t outputs < <(niri msg --json outputs | jq -r "$hz")
+if [ "${#outputs[@]}" -gt 1 ]; then
+  focused="$(niri msg --json focused-output | jq -r '.name // empty')"
+  if ! grep -qsE '^([^/]|/[^/])*focus-at-startup' "$config"; then
+    best=0 fastest=""
+    for output in "${outputs[@]}"; do
+      IFS=$'\t' read -r name rate <<<"$output"
+      if [ "$rate" -gt "$best" ] || { [ "$rate" = "$best" ] && [ "$name" = "$focused" ]; }; then
+        best="$rate" fastest="$name"
+      fi
+    done
+    niri msg action focus-monitor "$fastest" && focused="$fastest"
+  fi
+  export SDL_VIDEO_DISPLAY_PRIORITY="${SDL_VIDEO_DISPLAY_PRIORITY:-$focused}"
 fi
 
 # The frame pacer of the patched osu! is what this niri is for.

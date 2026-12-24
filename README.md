@@ -194,6 +194,7 @@ NixOS has it there.
 On other distributions, [Home Manager](https://github.com/nix-community/home-manager/blob/master/docs/manual/usage/gpu-non-nixos.md) sets it up with `targets.genericLinux.gpu.enable = true`, but we did not test that yet.
 
 The built-in config turns mouse acceleration, animations and gaps off, and uses the highest refresh rate of each monitor.
+With several monitors, the menu and osu! open on the fastest one, and the others stay on.
 To change something, write [niri settings](https://github.com/niri-wm/niri/wiki/Configuration:-Introduction) into `~/.config/osu-perf/niri.kdl`:
 
 ```kdl
@@ -203,6 +204,7 @@ output "DP-1" {
 ```
 
 If that file has an `output`, the launcher does not change the refresh rate of any monitor.
+To pick the monitor yourself, put `focus-at-startup` into its `output`.
 
 | Keys | Do |
 |---|---|
