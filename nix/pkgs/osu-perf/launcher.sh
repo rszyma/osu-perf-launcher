@@ -1028,6 +1028,18 @@ read_key() {
 # For explanations in the rows of a menu. The row with the cursor shows them in its own color.
 GRAY=$'\e[38;5;247m'
 
+# value_color ID V: green for what is on, blue for other picks, and gray for what is off or has its
+# usual value, so that the settings which do something stand out.
+value_color() {
+  case "$1:$2" in
+    *:unset | *:none | *:off | device:skip | cardprofile:current | volume:desktop | keydelay:0 | \
+      *_src:github | video:wayland | slots:1 | periods:2) printf '\e[38;5;246m' ;;
+    mesa:on | pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) printf '\e[38;5;114m' ;;
+    pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) printf '\e[38;5;246m' ;;
+    *) printf '\e[38;5;117m' ;;
+  esac
+}
+
 MENU_LINES=0
 TTY_STATE="" # the settings of the terminal before the menu
 
@@ -1097,7 +1109,8 @@ menu() {
         out+=$'\e[2K\e[38;5;212m› '"${label//$'\e[0m'/$'\e[0m\e[38;5;212m'}"$'\e[0m'
         help="${MENU_HELP[${keys[i]}]:-}"
         # Below each other, by characters: printf pads by bytes.
-        [ -z "$help" ] || out+="$(printf "%*s" "$((26 - ${#labels[i]}))" "")"$'\e[2m'"$help"$'\e[0m'
+        while [[ $label =~ $'\e['[0-9\;]*m ]]; do label="${label/"${BASH_REMATCH[0]}"/}"; done
+        [ -z "$help" ] || out+="$(printf "%*s" "$((26 - ${#label}))" "")"$'\e[2m'"$help"$'\e[0m'
         out+=$'\n'
       else
         out+=$'\e[2K  '"${labels[i]}"$'\n'
@@ -1428,13 +1441,13 @@ main_menu() {
     changed=0
     args=()
     # The profile row, above the sections.
-    line="$(printf "%-21s %s  %s" Profile "$PROFILE" "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
+    line="$(printf "%-21s %s  %s" Profile $'\e[38;5;117m'"$PROFILE"$'\e[0m' "${GRAY}Enter switches profiles, makes or deletes them"$'\e[0m')"
     args+=("$line" profile)
     for id in "${IDS[@]}"; do
       # Each section gets its own width, so long clone paths do not push the runtime values aside.
       case "$id" in
-        "${BUILD_IDS[0]}") args+=("" section "── Build ──" section) section=("${BUILD_IDS[@]}") ;;
-        "${RUNTIME_IDS[0]}") args+=("" section "── Runtime ──" section) section=("${RUNTIME_IDS[@]}") ;;
+        "${BUILD_IDS[0]}") args+=("" section $'\e[1m── Build ──\e[0m' section) section=("${BUILD_IDS[@]}") ;;
+        "${RUNTIME_IDS[0]}") args+=("" section $'\e[1m── Runtime ──\e[0m' section) section=("${RUNTIME_IDS[@]}") ;;
       esac
       # The values column fits every choice of its section, so it does not move when a value
       # changes; it only grows for a longer value typed or picked.
@@ -1465,6 +1478,7 @@ main_menu() {
       pad=$((width - ${#value}))
       [ "$pad" -ge 0 ] || pad=0
       padded="$value$(printf "%*s" "$pad" "")"
+      ! visible "$id" || padded="$(value_color "$id" "${VAL[$id]}")$padded"$'\e[0m'
       # A value changed since the last save gets a yellow dot after it.
       if [ "${VAL[$id]}" != "${SAVED[$id]:-}" ]; then
         padded+=" "$'\e[33m●\e[0m' changed=1
@@ -1493,8 +1507,8 @@ main_menu() {
     done 2>>"$errors"
     # Only names here: the heading tells what has to be built for each way to launch, and only the
     # row with the cursor says what it does.
-    args+=("" section "── Play ──  $LAUNCH_TEXT" section)
-    args+=("▶ Launch" launch "▶ Launch with live view" launch_live "" section)
+    args+=("" section $'\e[1m── Play ──\e[0m  '"$LAUNCH_TEXT" section)
+    args+=($'\e[38;5;114m▶\e[0m Launch' launch $'\e[38;5;114m▶\e[0m Launch with live view' launch_live "" section)
     MENU_HELP=(
       [launch]="starts osu"
       [launch_live]="starts osu and shows here what makes it stutter"
@@ -1504,7 +1518,7 @@ main_menu() {
     if [ "$changed" = 1 ]; then
       MENU_HELP[launch]+=", without saving the changes"
       MENU_HELP[launch_live]+=", without saving the changes"
-      args+=("  Save changes" save)
+      args+=($'\e[33m  Save changes\e[0m' save)
     else
       MENU_HELP[save]="nothing changed"
       args+=($'\e[2m  Save changes\e[0m' save)
