@@ -306,7 +306,7 @@ to find the deadline, or to follow it when the compositor changes it.
 Only niri with the xx_presentation_deadline_v1 patch reports its deadline so far: an experimental protocol,
 until the content_update_deadline event (wayland-protocols merge request 454) is part of Wayland.
 Other compositors ignore it, and the pacer works as with it off."
-  [framelog]="osu writes down when each frame was updated, drawn and shown, in $(tilde "$FRAME_LOG").
+  [framelog]="osu writes down when each frame was updated, drawn and shown, in ${ tilde "$FRAME_LOG"; }.
 \"Launch with live view\" always turns it on. You need it here only to run \"osu-perf doctor --live\" yourself.
 \`osu-perf doctor --live\` reads it while you play. With it off, the live panel cannot tell the parts of osu apart.
 
@@ -367,17 +367,17 @@ video() { echo "${VAL[video]}"; }
 visible() {
   case "$1" in
     osu_src | fw_src) [ "${VAL[osu]}" = source ] ;;
-    mesa) [ "$(video)" != x11 ] ;;
-    mesa_trim | mesa_scanout) [ "$(video)" != x11 ] && [ "${VAL[mesa]}" != off ] ;;
+    mesa) [ "${ video; }" != x11 ] ;;
+    mesa_trim | mesa_scanout) [ "${ video; }" != x11 ] && [ "${VAL[mesa]}" != off ] ;;
     volume | cardprofile) [ "${VAL[device]}" != skip ] ;;
     # Their variables also work without a device: alsaforce uses them for the one which osu opens.
     rate | period) [ "${VAL[device]}" != skip ] || lock "$1" >/dev/null ;;
     periods) visible period && is_number "${VAL[period]}" ;;
     # Settings of the patched osu-framework: only the patched build gets them.
     update | keydelay) reads_framework_settings ;;
-    pacing) reads_framework_settings && [ "$(video)" != x11 ] ;;
-    slots | fresh | deadline | framelog) reads_framework_settings && [ "$(video)" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
-    gamemode) [ -z "$(no_gamemode)" ] ;;
+    pacing) reads_framework_settings && [ "${ video; }" != x11 ] ;;
+    slots | fresh | deadline | framelog) reads_framework_settings && [ "${ video; }" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
+    gamemode) [ -z "${ no_gamemode; }" ] ;;
     *) true ;;
   esac
 }
@@ -388,7 +388,7 @@ unused_because() {
     osu_src | fw_src) echo "only for the patched osu" ;;
     mesa) echo "only on Wayland" ;;
     mesa_trim | mesa_scanout)
-      if [ "$(video)" = x11 ]; then echo "only on Wayland"; else echo "only with a patched Mesa"; fi
+      if [ "${ video; }" = x11 ]; then echo "only on Wayland"; else echo "only with a patched Mesa"; fi
       ;;
     volume | cardprofile | rate | period) echo "only with an ALSA device picked" ;;
     periods)
@@ -401,7 +401,7 @@ unused_because() {
     slots | fresh | deadline | framelog)
       if ! reads_framework_settings; then
         echo "only for the patched osu"
-      elif [ "$(video)" = x11 ]; then
+      elif [ "${ video; }" = x11 ]; then
         echo "only on Wayland"
       else
         echo "only with frame pacing on"
@@ -427,15 +427,19 @@ src_input() { if [ "$1" = osu_src ]; then echo osu-with-patches; else echo osu-f
 # The label of the GitHub sources, as flake refs: the branch, e.g.
 # github:rszyma/osu/llm-perf-patches, or for the locked commit its short rev,
 # e.g. github:rszyma/osu/1a2b3c4 (nix itself needs the full rev).
+declare -A LOCKED_REV=()
 src_label() {
   local input ref rev
-  input="$(src_input "$1")"
-  ref="$(original_ref "$input")" || ref="$input"
+  input="${ src_input "$1"; }"
+  ref="${ original_ref "$input"; }" || ref="$input"
   [ "$2" = locked ] || {
     echo "$ref"
     return
   }
-  rev="$(jq -r --arg n "$input" '.nodes[$n].locked.rev // empty' "${SELF_FLAKE#path:}/flake.lock" 2>/dev/null)" || rev=""
+  if [ -z "${LOCKED_REV[$input]+x}" ]; then
+    LOCKED_REV[$input]="$(jq -r --arg n "$input" '.nodes[$n].locked.rev // empty' "${SELF_FLAKE#path:}/flake.lock" 2>/dev/null)" || LOCKED_REV[$input]=""
+  fi
+  rev="${LOCKED_REV[$input]}"
   if [ -z "$rev" ]; then
     echo "$ref, locked"
   elif [[ $ref =~ ^(github:[^/]+/[^/]+) ]]; then
@@ -574,8 +578,8 @@ label() {
     osu:source) echo patched ;;
     osu:release) echo lazer-tracking ;;
     osu:path)
-      case "$(path_kind)" in
-        official | patched | unofficial) echo "installed, $(path_kind)" ;;
+      case "${ path_kind; }" in
+        official | patched | unofficial) echo "installed, ${ path_kind; }" ;;
         *) echo installed ;;
       esac
       ;;
@@ -586,9 +590,9 @@ label() {
     *_src:github | *_src:locked) src_label "$1" "$2" ;;
     *_src:branch:*)
       local v="${2#branch:}"
-      echo "$(tilde "${v%@*}") @ ${v##*@}"
+      echo "${ tilde "${v%@*}"; } @ ${v##*@}"
       ;;
-    *_src:tree:*) echo "$(tilde "${2#tree:}") (working tree)" ;;
+    *_src:tree:*) echo "${ tilde "${2#tree:}"; } (working tree)" ;;
     *_src:ref:*) echo "${2#ref:}" ;;
     pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
     pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
@@ -603,11 +607,11 @@ label() {
     rate:* | update:*) echo "$2 Hz" ;;
     keydelay:0) echo off ;;
     keydelay:*) echo "$2 ms" ;;
-    period:*) echo "$(ms "$2" "$(rate)") ($2 frames)" ;;
+    period:*) echo "${ ms "$2" "${ rate; }"; } ($2 frames)" ;;
     periods:*)
       local p="${VAL[period]}"
-      is_number "$p" || p=$(($(rate) * DEFAULT_PERIOD_MS / 1000))
-      echo "$(ms $(($2 * p)) "$(rate)") ($2 periods)"
+      is_number "$p" || p=$((${ rate; } * DEFAULT_PERIOD_MS / 1000))
+      echo "${ ms $(($2 * p)) "${ rate; }"; } ($2 periods)"
       ;;
     *:) echo - ;;
     *) echo "$2" ;;
@@ -649,7 +653,7 @@ warning() {
   case "$1:${VAL[$1]}" in
     osu:source) warn "unofficial: scores are not submitted, no pp" ;;
     osu:path)
-      case "$(path_kind)" in
+      case "${ path_kind; }" in
         missing) warn "no osu! in \$PATH" ;;
         patched | unofficial) warn "unofficial: scores are not submitted, no pp" ;;
       esac
@@ -668,7 +672,7 @@ warning() {
     rate:unset) ;;
     rate:*)
       card_plays "${VAL[rate]}" || plays=$?
-      [ "$plays" != 1 ] || warn "the card does not support this sample rate (it supports $(card_rates_text))"
+      [ "$plays" != 1 ] || warn "the card does not support this sample rate (it supports ${ card_rates_text; })"
       ;;
     deadline:1) deadline_support_text ;;
   esac
@@ -681,7 +685,7 @@ fact() {
     osu:source) warn "scores are not submitted" ;;
     osu:release) echo "official, newest release" ;;
     osu:path)
-      case "$(path_kind)" in
+      case "${ path_kind; }" in
         missing) warn "no osu! in \$PATH" ;;
         official) ;;
         unknown) echo "a build of unknown origin" ;;
@@ -705,13 +709,13 @@ fact() {
       esac
       ;;
     volume:desktop) echo "as before osu starts" ;;
-    volume:*) echo "$(volume_db "$v") dB" ;;
+    volume:*) echo "${ volume_db "$v"; } dB" ;;
     rate:*)
       [ "$v" != unset ] || v="$DEFAULT_RATE" out="osu default"
       card_plays "$v" || plays=$?
       case "$plays" in
-        0) echo "${out:+$out · }$(good supported)" ;;
-        1) echo "${out:+$out · }$(warn "not supported by the card")" ;;
+        0) echo "${out:+$out · }${ good supported; }" ;;
+        1) echo "${out:+$out · }${ warn "not supported by the card"; }" ;;
         *) echo "$out" ;;
       esac
       ;;
@@ -719,8 +723,8 @@ fact() {
     period:*) echo "$v frames" ;;
     periods:*) echo "$v periods" ;;
     # Input arrives at a random time, so it waits half a frame on average for the next one.
-    update:unset) echo "$(fact update "$DEFAULT_UPDATE_RATE") · osu default" ;;
-    update:*) echo "input waits $(ms 1 $((v * 2))) on average" ;;
+    update:unset) echo "${ fact update "$DEFAULT_UPDATE_RATE"; } · osu default" ;;
+    update:*) echo "input waits ${ ms 1 $((v * 2)); } on average" ;;
     slots:1) echo "recommended" ;;
     slots:*) echo "up to $v× the monitor's Hz" ;;
     keydelay:0) echo "register clicks at once" ;;
@@ -735,15 +739,15 @@ describe() {
   local id="$1" v="$2"
   [ "$v" != "<typed>" ] || return 0
   case "$id:$v" in
-    osu:source) echo "Latency patches from $(label osu_src "${VAL[osu_src]}") and $(label fw_src "${VAL[fw_src]}"), built from source. Unofficial, so no pp." ;;
+    osu:source) echo "Latency patches from ${ label osu_src "${VAL[osu_src]}"; } and ${ label fw_src "${VAL[fw_src]}"; }, built from source. Unofficial, so no pp." ;;
     osu:release) echo "ppy's build, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub")." ;;
-    osu:path) [ "$(path_kind)" = missing ] || path_osu ;;
+    osu:path) [ "${ path_kind; }" = missing ] || path_osu ;;
     device:skip) echo "osu's output device setting stays as it is." ;;
     volume:desktop) echo "The card keeps the volume which the desktop had before osu starts." ;;
     volume:*) echo "As loud as $v% on the desktop." ;;
     rate:*)
       [ "$v" != unset ] || v="$DEFAULT_RATE"
-      card_plays "$v" || [ $? = 2 ] || echo "The card supports $(card_rates_text)."
+      card_plays "$v" || [ $? = 2 ] || echo "The card supports ${ card_rates_text; }."
       ;;
     slots:[2-9]) echo "Only useful if frames drop." ;;
     prefix:cmd:*) echo "Starts osu as: ${v#cmd:} … osu!" ;;
@@ -754,7 +758,7 @@ describe() {
 rank() {
   case "$1" in
     # Shorter is better: minus the length in µs at the picked sample rate.
-    period) echo "$((-$2 * 1000000 / $(rate)))" ;;
+    period) echo "$((-$2 * 1000000 / ${ rate; }))" ;;
     *) echo "$2" ;;
   esac
 }
@@ -795,7 +799,7 @@ choices() {
   esac
   case "$id" in
     rate) default=$DEFAULT_RATE values=(192000 96000 48000) ;;
-    period) default=$(($(rate) * DEFAULT_PERIOD_MS / 1000)) values=(8 16 32 64 128 256 512 1024) ;;
+    period) default=$((${ rate; } * DEFAULT_PERIOD_MS / 1000)) values=(8 16 32 64 128 256 512 1024) ;;
     periods)
       printf '%s\n' 2 3 4 "${VAL[periods]}" | sort -n -u
       return
@@ -812,10 +816,10 @@ choices() {
     *) return 0 ;;
   esac
   current="${VAL[$id]/#unset/}"
-  default_rank="$(rank "$id" "$default")"
+  default_rank="${ rank "$id" "$default"; }"
   for v in "${values[@]}" "$default" "$current"; do
     if [ -z "$v" ] || ! check "$id" "$v"; then continue; fi
-    r="$(rank "$id" "$v")"
+    r="${ rank "$id" "$v"; }"
     [ "$v" = "$default" ] || [ "$v" = "$current" ] || [ "$r" -gt "$default_rank" ] || continue
     echo "$v"
   done | sort -n -u | while read -r v; do
@@ -832,15 +836,15 @@ problems() {
   if is_number "${VAL[rate]}"; then
     # 2 is unknown, for example while another program plays on the card.
     card_plays "${VAL[rate]}" || plays=$?
-    [ "$plays" != 1 ] || echo "${DEVICE_NAME[$key]} does not play ${VAL[rate]} Hz (it plays $(card_rates_text)); pick another rate"
+    [ "$plays" != 1 ] || echo "${DEVICE_NAME[$key]} does not play ${VAL[rate]} Hz (it plays ${ card_rates_text; }); pick another rate"
   fi
   if [ "${VAL[osu]}" = path ] && ! path_osu >/dev/null; then
     echo "no osu! in \$PATH; pick another osu"
   fi
   for id in osu_src fw_src; do
     visible "$id" || continue
-    path="$(clone_path "${VAL[$id]}")" || continue
-    [ -d "$path" ] || echo "${TITLE[$id]}: $(tilde "$path") does not exist"
+    path="${ clone_path "${VAL[$id]}"; }" || continue
+    [ -d "$path" ] || echo "${TITLE[$id]}: ${ tilde "$path"; } does not exist"
   done
 }
 
@@ -945,7 +949,7 @@ delete_profile() {
   for id in "${IDS[@]}"; do rm -f "$dir/${FILE[$id]}"; done
   rm -f "$dir/.last-used"
   rmdir "$dir" 2>/dev/null || {
-    PROFILE_MSG="$(tilde "$dir") has other files: delete it by hand"
+    PROFILE_MSG="${ tilde "$dir"; } has other files: delete it by hand"
     return 1
   }
   PROFILE_MSG="deleted the profile \"$1\""
@@ -987,8 +991,13 @@ switch_profile() {
 
 # Reads one key press -> KEY: up, down, left, right, home, end, pgup, pgdn,
 # enter, esc, del, quit, or the character; or "timeout" after TIMEOUT seconds, if given.
+NEXT_KEY=""
 read_key() {
   local k a="" b="" status=0
+  if [ -n "$NEXT_KEY" ]; then
+    KEY="$NEXT_KEY" NEXT_KEY=""
+    return
+  fi
   if [ -n "${1:-}" ]; then IFS= read -rsn1 -t "$1" k || status=$?; else IFS= read -rsn1 k || status=$?; fi
   if [ "$status" -gt 128 ]; then
     KEY=timeout
@@ -1067,13 +1076,13 @@ MENU_POLL=""
 # wrap TEXT WIDTH -> WRAPPED: the lines of TEXT, wrapped at words. The lines of a paragraph are
 # joined first. Warnings and list items ("- ") start a new line.
 wrap() {
-  local line word out="" indent="" plain width="$2" words
+  local line word out="" indent="" plain width="$2" words length=0
   WRAPPED=()
   # For the color codes, which have no width. Only here: it changes what "*(" means in other patterns.
   shopt -s extglob
   while IFS= read -r line; do
     plain="${line//$'\e['*([0-9;])m/}"
-    if [ -z "$plain" ] || [[ $plain == "- "* || $plain == "⚠"* || $out == *$'\e[0m' ]]; then
+    if [ -z "$plain" ] || [[ $plain == "- "* || $plain == "⚠"* || $plain == "● "* || $out == *$'\e[0m' ]]; then
       [ -z "$out" ] || WRAPPED+=("$out")
       out="" indent=""
       [ -n "$plain" ] || WRAPPED+=("$line")
@@ -1081,15 +1090,15 @@ wrap() {
     fi
     read -ra words <<<"$line"
     for word in "${words[@]}"; do
-      plain="$out $word"
-      plain="${plain//$'\e['*([0-9;])m/}"
+      plain="$word"
+      [[ $word != *$'\e'* ]] || plain="${word//$'\e['*([0-9;])m/}"
       if [ -z "$out" ]; then
-        out="$word"
-      elif [ "${#plain}" -gt "$width" ]; then
+        out="$word" length="${#plain}"
+      elif ((length + 1 + ${#plain} > width)); then
         WRAPPED+=("$out")
-        out="$indent$word"
+        out="$indent$word" length=$((${#indent} + ${#plain}))
       else
-        out+=" $word"
+        out+=" $word" length=$((length + 1 + ${#plain}))
       fi
     done
   done <<<"$1"
@@ -1285,7 +1294,7 @@ choice_name() {
     *:"<typed>") echo "${TYPED:-other}${TYPED:+▏}" ;;
     period:[0-9]* | periods:*)
       # The number of frames or periods is in the next column.
-      name="$(label "$1" "$2")"
+      name="${ label "$1" "$2"; }"
       echo "${name% (*}"
       ;;
     *) label "$1" "$2" ;;
@@ -1295,10 +1304,10 @@ choice_name() {
 # Lines "<name>  <fact>", names padded to one width: lines_for ID KEY... -> LINES_OUT.
 lines_for() {
   local id="$1" k width=0 est mark text names=() i=0 ESTIMATE_PART
-  ESTIMATE_PART="$(part_of "$1")"
+  ESTIMATE_PART="${ part_of "$1"; }"
   shift
   for k in "$@"; do
-    names+=("$(choice_name "$id" "$k")")
+    names+=("${ choice_name "$id" "$k"; }")
     [ "${#names[-1]}" -le "$width" ] || width="${#names[-1]}"
   done
   LINES_OUT=()
@@ -1307,18 +1316,18 @@ lines_for() {
     mark="$GRAY○"$'\e[0m '
     [ "$k" != "${VAL[$id]}" ] || mark="◉ "
     [[ $k != "<"* ]] || mark="  "
-    if [ "$k" = "<typed>" ]; then text="type a number, ${RANGE[$id]/../ to }"; else text="$(fact "$id" "$k")"; fi
+    if [ "$k" = "<typed>" ]; then text="type a number, ${RANGE[$id]/../ to }"; else text="${ fact "$id" "$k"; }"; fi
     if [[ $ESTIMATED_IDS == *" $id "* ]] && [ "$id:$k" != osu:path ]; then
       est=""
       if estimate_running "$id" "$k"; then
         est="checking…"
-      elif est="$(estimate_of "$id" "$k")"; then
-        est="$(pretty_estimate "$est")"
+      elif est="${ estimate_of "$id" "$k"; }"; then
+        est="${ pretty_estimate "$est"; }"
       fi
       [ -z "$est" ] || text+="${text:+$GRAY · }$est"
     fi
     # Padded by characters: printf pads by bytes.
-    LINES_OUT+=("$mark${names[i]}$(printf "%*s" "$((width - ${#names[i]}))" "")  $GRAY$text"$'\e[0m')
+    LINES_OUT+=("$mark${names[i]}${ printf "%*s" "$((width - ${#names[i]}))" ""; }  $GRAY$text"$'\e[0m')
     i=$((i + 1))
   done
 }
@@ -1332,7 +1341,7 @@ ask_clone() {
   path="${path/#\~/$HOME}"
   path="$(realpath -m "$path")"
   if ! git -C "$path" rev-parse --git-dir >/dev/null 2>&1; then
-    STATUS="$(tilde "$path") is not a git clone"
+    STATUS="${ tilde "$path"; } is not a git clone"
     return 1
   fi
   mkdir -p "$STATE"
@@ -1345,11 +1354,11 @@ ask_branch() {
   local branches=() b args=()
   mapfile -t branches < <(git -C "$1" for-each-ref --sort=-committerdate --format='%(refname:short)' refs/heads)
   [ "${#branches[@]}" -gt 0 ] || {
-    STATUS="$(tilde "$1") has no branches"
+    STATUS="${ tilde "$1"; } has no branches"
     return 1
   }
   for b in "${branches[@]}"; do args+=("$b" "$b"); done
-  choose "Branch of $(tilde "$1"), newest first" "$2" "${args[@]}"
+  choose "Branch of ${ tilde "$1"; }, newest first" "$2" "${args[@]}"
 }
 
 # The setting whose choices show below its row, and those choices.
@@ -1362,7 +1371,7 @@ TYPED=""
 open_choices() {
   local id="$1" k
   if lock "$id" >/dev/null; then
-    STATUS="${TITLE[$id]}: $(lock "$id")"
+    STATUS="${TITLE[$id]}: ${ lock "$id"; }"
     return
   fi
   [ "$id" != cardprofile ] || PROFILES_OF=""
@@ -1370,7 +1379,7 @@ open_choices() {
   mapfile -t OPEN_KEYS < <(choices "$id")
   case "${OPEN_KEYS[*]}" in
     "1 0" | "off on" | "wayland x11")
-      cycle "$id" 1
+      cycle "$id" right
       return
       ;;
   esac
@@ -1386,9 +1395,9 @@ choice_rows() {
   lines_for "$OPEN" "${OPEN_KEYS[@]}"
   for i in "${!OPEN_KEYS[@]}"; do
     k="${OPEN_KEYS[i]}"
-    args+=("$RAIL$(printf "%22s" "")${LINES_OUT[i]}" "choice:$k")
-    text="$(describe "$OPEN" "$k")"
-    if [ "$k" = "<typed>" ] && [ -n "$TYPED" ] && check "$OPEN" "$TYPED"; then text="$(label "$OPEN" "$TYPED")"; fi
+    args+=("$RAIL${ printf "%22s" ""; }${LINES_OUT[i]}" "choice:$k")
+    text="${ describe "$OPEN" "$k"; }"
+    if [ "$k" = "<typed>" ] && [ -n "$TYPED" ] && check "$OPEN" "$TYPED"; then text="${ label "$OPEN" "$TYPED"; }"; fi
     MENU_ABOUT["choice:$k"]="${text:+$text$'\n\n'}$GRAY${HELP[$OPEN]}"
   done
 }
@@ -1406,7 +1415,7 @@ pick_choice() {
       ;;
     *_src:"<ref>")
       typed="${VAL[$id]#ref:}"
-      [[ ${VAL[$id]} == ref:* ]] || typed="$(original_ref "$(src_input "$id")")" || typed=""
+      [[ ${VAL[$id]} == ref:* ]] || typed="${ original_ref "${ src_input "$id"; }"; }" || typed=""
       typed="$(gum input --header="${TITLE[$id]}: a flake ref, e.g. github:owner/repo/branch or git+file:///path" --value="$typed")" || return 1
       if ! check "$id" "ref:$typed"; then
         STATUS="\"$typed\" is not a flake ref"
@@ -1462,20 +1471,19 @@ set_pick() {
   [ "$period" -ge 8 ] || period=8
   [ "$period" -le 8192 ] || period=8192
   [ "$period" = "${VAL[period]}" ] && return 0
-  STATUS="${TITLE[period]}: ${VAL[period]} → $period frames, $(ms "$period" "$v") at $v Hz"
+  STATUS="${TITLE[period]}: ${VAL[period]} → $period frames, ${ ms "$period" "$v"; } at $v Hz"
   VAL[period]="$period" ORIGIN[period]=remembered
 }
 
-# Sets ID to the next (STEP 1) or the previous (STEP -1) of its choices which
-# need no typing or prompt. Numbers with osu's own value list it last, after
-# the better values from best to worst, so for them the next is one step better:
-# right goes from osu's value toward the best one.
+# cycle ID left|right: sets ID to the previous or the next of its choices which need no typing or
+# prompt.
 cycle() {
-  local id="$1" step="$2" keys=() k list=() i cur=-1
+  local id="$1" step=1 keys=() k list=() i cur=-1
   if lock "$id" >/dev/null; then
-    STATUS="${TITLE[$id]}: $(lock "$id")"
+    STATUS="${TITLE[$id]}: ${ lock "$id"; }"
     return
   fi
+  [ "$2" = right ] || step=-1
   mapfile -t keys < <(choices "$id")
   for k in "${keys[@]}"; do [[ $k == "<"* ]] || list+=("$k"); done
   [ "${#list[@]}" -gt 0 ] || return 0
@@ -1528,7 +1536,7 @@ row_warning() {
 summary() {
   local out="" id frames
   item() { out+="${out:+$GRAY · }$1$2"$'\e[0m'; }
-  picked() { item "$(value_color "$1" "${VAL[$1]}")" "${2:-$(label "$1" "${VAL[$1]}")}"; }
+  picked() { item "${ value_color "$1" "${VAL[$1]}"; }" "${2:-${ label "$1" "${VAL[$1]}"; }}"; }
   case "$1" in
     game)
       picked osu
@@ -1553,12 +1561,12 @@ summary() {
       done
       if visible periods; then
         frames="${ALSAFORCE_BUFFER:-$((VAL[period] * VAL[periods]))}"
-        picked period "$(ms "$frames" "$(rate)") buffer"
+        picked period "${ ms "$frames" "${ rate; }"; } buffer"
       fi
       ;;
     input)
       if ! visible update; then
-        item "$GRAY" "$(unused_because update)"
+        item "$GRAY" "${ unused_because update; }"
       else
         if ! visible pacing || [ "${VAL[pacing]}" = 0 ]; then
           item "$GRAY" "no frame pacing"
@@ -1568,8 +1576,8 @@ summary() {
           [ "${VAL[fresh]}" = 1 ] || picked fresh "no fresh input"
           [ "${VAL[deadline]}" = 1 ] || picked deadline "no compositor deadline"
         fi
-        [ "${VAL[update]}" = unset ] || picked update "$(label update "${VAL[update]}") updates"
-        [ "${VAL[keydelay]}" = 0 ] || picked keydelay "$(label keydelay "${VAL[keydelay]}") click delay"
+        [ "${VAL[update]}" = unset ] || picked update "${ label update "${VAL[update]}"; } updates"
+        [ "${VAL[keydelay]}" = 0 ] || picked keydelay "${ label keydelay "${VAL[keydelay]}"; } click delay"
       fi
       ;;
     extras)
@@ -1599,32 +1607,41 @@ page_rows() {
   read -r -a section <<<"${PAGE_IDS[$page]}"
   for id in "${section[@]}"; do
     # A greyed-out row has no value to show: its setting is not used.
-    if visible "$id"; then value="$(label "$id" "${VAL[$id]}")"; else value="—"; fi
-    ! visible "$id" || value="$(value_color "$id" "${VAL[$id]}")$value"$'\e[0m'
-    # After it, the value of the last launch, if it was another one.
     if visible "$id"; then
+      value="${ label "$id" "${VAL[$id]}"; }"
+    elif [ "$id" = periods ] && visible period; then
+      # osu asks for 10 ms, and BASS makes it at least two periods.
+      value="$((2 * DEFAULT_PERIOD_MS)) ms · osu default"
+    else
+      value="—"
+    fi
+    # A value changed since the last launch gets a yellow dot. The old one shows below the list.
+    if visible "$id"; then
+      value="${ value_color "$id" "${VAL[$id]}"; }$value"$'\e[0m'
       [ "${VAL[$id]}" != unset ] || value+="$GRAY · osu default"$'\e[0m'
       [ "$id" != device ] || [ -z "${DEVICE_NAME[${VAL[$id]}]:-}" ] || value+="$GRAY · ${DEVICE_NAME[${VAL[$id]}]}"$'\e[0m'
-      [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || value+="  "$'\e[33m'"was $(saved_label "$id")"$'\e[0m'
+      [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || value+=" "$'\e[33m●\e[0m'
     fi
     # Padded by characters: printf pads by bytes.
     title="${ROW_TITLE[$id]:-${TITLE[$id]}}"
-    title="$RAIL$title$(printf "%*s" "$((23 - ${#title}))" "")"
+    title="$RAIL$title${ printf "%*s" "$((23 - ${#title}))" ""; }"
     # Rows which the other picks make unused stay, greyed out, so rows do not come and go.
     if ! visible "$id"; then
       line="$title $value"
-      text="$(unused_because "$id")"
+      text="${ unused_because "$id"; }"
       MENU_ABOUT[$id]="${text^}"$'\n\n'"$GRAY${HELP[$id]}"
       args+=($'\e[2m'"${line//$'\e[0m'/$'\e[0m\e[2m'}"$'\e[0m' "$id")
       continue
     fi
     line="$title $value"
-    problem="$(row_warning "$id")"
+    problem="${ row_warning "$id"; }"
     [[ $problem != *⚠* ]] || line+="  "$'\e[33m⚠\e[0m'
-    text="$(about "$id")"
+    text="${ about "$id"; }"
     [[ $text == osu* ]] || text="${text^}"
+    # First, as a small window cuts the end.
+    [ "${VAL[$id]}" = "${SAVED[$id]:-}" ] || text=$'\e[33m●\e[0m '"last launch: ${ saved_label "$id"; }"$'\e[0m\n'"$text"
     MENU_ABOUT[$id]="$text${problem:+$'\n'$problem}"
-    if lock "$id" >/dev/null; then MENU_ABOUT[$id]+=$'\n\n'"fixed: $(lock "$id")"; fi
+    if lock "$id" >/dev/null; then MENU_ABOUT[$id]+=$'\n\n'"fixed: ${ lock "$id"; }"; fi
     MENU_ABOUT[$id]+=$'\n\n'"$GRAY${HELP[$id]}"
     args+=("$line" "$id")
     [ "$OPEN" != "$id" ] || choice_rows
@@ -1658,8 +1675,8 @@ main_menu() {
       [doctor]="Checks the settings of the system and a running osu."
       [profile]="Each profile keeps its own settings. Enter switches between them, makes new ones, or deletes them."
     )
-    args+=("$(printf "%-25s " Launch)$LAUNCH_TEXT" launch "Launch with live view" launch_live Doctor doctor "" section)
-    args+=("$(printf "%-25s " Profile)"$'\e[38;5;117m'"$PROFILE"$'\e[0m' profile)
+    args+=("${ printf "%-25s " Launch; }$LAUNCH_TEXT" launch "Launch with live view" launch_live Doctor doctor "" section)
+    args+=("${ printf "%-25s " Profile; }"$'\e[38;5;117m'"$PROFILE"$'\e[0m' profile)
     for other in "${PAGES[@]}"; do
       title="${PAGE_TITLE[$other]}" pad=$((26 - ${#title}))
       problem=""
@@ -1671,15 +1688,15 @@ main_menu() {
         fi
       done
       if [ "$other" = "$page" ]; then
-        args+=("$title$(printf "%*s" "$pad" "")$GRAY▾"$'\e[0m' "page:$other")
+        args+=("$title${ printf "%*s" "$pad" ""; }$GRAY▾"$'\e[0m' "page:$other")
         MENU_ABOUT["page:$other"]="Enter closes the group."
         page_rows "$other"
         continue
       fi
-      line="$title$(printf "%*s" "$pad" "")$(summary "$other")"
+      line="$title${ printf "%*s" "$pad" ""; }${ summary "$other"; }"
       for id in "${section[@]}"; do
         visible "$id" || continue
-        problem="$(row_warning "$id")"
+        problem="${ row_warning "$id"; }"
         # Only what is wrong: the open group also tells what works.
         [[ $problem != *⚠* ]] || break
         problem=""
@@ -1697,7 +1714,7 @@ main_menu() {
     [ -z "${OSU_PERF_LAUNCHER_KEYS:-}" ] ||
       args+=("" section "$GRAY$OSU_PERF_LAUNCHER_KEYS"$'\e[0m' section)
     if [ -s "$errors" ]; then
-      STATUS="$(warn "$(head -n 1 "$errors")")"
+      STATUS="${ warn "$(head -n 1 "$errors")"; }"
       : >"$errors"
     fi
     # The header keeps its height, so the rows do not move: the status line is blank when there is
@@ -1743,7 +1760,7 @@ main_menu() {
     case "$ACTION:$PICKED" in
       enter:launch | enter:launch_live)
         [ "$PICKED" != launch_live ] || LIVE_VIEW=1
-        problem="$(problems)"
+        problem="${ problems; }"
         if [ -z "$problem" ]; then
           menu_erase
           rm -f "$errors"
@@ -1779,10 +1796,17 @@ main_menu() {
           :
         elif [ "$ACTION" = enter ]; then
           open_choices "$PICKED"
-        elif [ "$ACTION" = left ]; then
-          cycle "$PICKED" -1 2>"$errors"
         else
-          cycle "$PICKED" 1 2>"$errors"
+          cycle "$PICKED" "$ACTION" 2>"$errors"
+          # Held down on a slow computer, presses pile up: they all count before the next frame.
+          while read -rt 0; do
+            read_key
+            if [ "$KEY" != "$ACTION" ]; then
+              NEXT_KEY="$KEY"
+              break
+            fi
+            cycle "$PICKED" "$ACTION" 2>"$errors"
+          done
         fi
         ;;
     esac
@@ -1797,9 +1821,14 @@ path_osu() { command -v "osu!"; }
 # What the osu! in PATH is, from the name of its nix store path: official
 # (nixpkgs' osu-lazer-bin), patched (this launcher's build), unofficial (nixpkgs'
 # osu-lazer, built from source), unknown, or missing.
+PATH_KIND=""
 path_kind() {
+  [ -n "$PATH_KIND" ] || PATH_KIND="${ find_path_kind; }"
+  echo "$PATH_KIND"
+}
+find_path_kind() {
   local bin real
-  bin="$(path_osu)" || {
+  bin="${ path_osu; }" || {
     echo missing
     return
   }
@@ -1814,7 +1843,7 @@ path_kind() {
 
 # Whether the picked osu reads the settings of the patched osu-framework.
 reads_framework_settings() {
-  [ "${VAL[osu]}" = source ] || { [ "${VAL[osu]}" = path ] && [ "$(path_kind)" = patched ]; }
+  [ "${VAL[osu]}" = source ] || { [ "${VAL[osu]}" = path ] && [ "${ path_kind; }" = patched ]; }
 }
 
 # The unlocked ref of a flake input of the launcher's flake, e.g.
@@ -1824,10 +1853,12 @@ reads_framework_settings() {
 ORIGINAL_FILTER='.locks.nodes[.locks.nodes[.locks.root].inputs[$n]].original
   | if .type == "github" then "github:\(.owner)/\(.repo)\(if .ref then "/" + .ref else "" end)"
     elif .url then .url else empty end'
+declare -A ORIGINAL_REF=()
 original_ref() {
-  local ref
-  ref="$(jq -r --arg n "$1" "{ locks: . } | $ORIGINAL_FILTER" "${SELF_FLAKE#path:}/flake.lock" 2>/dev/null)" || ref=""
-  [ -n "$ref" ] && echo "$ref"
+  if [ -z "${ORIGINAL_REF[$1]+x}" ]; then
+    ORIGINAL_REF[$1]="$(jq -r --arg n "$1" "{ locks: . } | $ORIGINAL_FILTER" "${SELF_FLAKE#path:}/flake.lock" 2>/dev/null)" || ORIGINAL_REF[$1]=""
+  fi
+  [ -n "${ORIGINAL_REF[$1]}" ] && echo "${ORIGINAL_REF[$1]}"
 }
 
 # Adds the --override-input of source ID for flake input INPUT to OVERRIDES.
@@ -1836,7 +1867,7 @@ override_source() {
   case "$v" in
     locked) return 0 ;;
     github)
-      ref="$(original_ref "$input")" ||
+      ref="${ original_ref "$input"; }" ||
         die "cannot find where $input comes from in the launcher's flake.lock"
       # Fetch the branch's newest commit, not one cached in the last hour.
       OVERRIDES+=(--override-input "$input" "$ref" --option tarball-ttl 0)
@@ -1917,11 +1948,11 @@ build_args() {
     release)
       INSTALLABLES+=("$RECIPES#osu-release^out")
       # Always the newest release, not the one in flake.lock.
-      ref="$(original_ref lazer-tracking)" || die "cannot find where lazer-tracking comes from in the launcher's flake.lock"
+      ref="${ original_ref lazer-tracking; }" || die "cannot find where lazer-tracking comes from in the launcher's flake.lock"
       OVERRIDES+=(--override-input lazer-tracking "$ref" --option tarball-ttl 0)
       ;;
   esac
-  [ "${VAL[mesa]}" = off ] || ! visible mesa || INSTALLABLES+=("$RECIPES#mesa-fix-$(mesa_fixes)^out")
+  [ "${VAL[mesa]}" = off ] || ! visible mesa || INSTALLABLES+=("$RECIPES#mesa-fix-${ mesa_fixes; }^out")
   [ "${#INSTALLABLES[@]}" = 0 ] || command -v nix >/dev/null ||
     die "nix not found: osu-perf builds osu with the system's nix"
 }
@@ -2033,7 +2064,7 @@ SCREEN_KEY=""
 estimate_start() {
   local id="${1:-}" saved="" key
   if [ -n "$id" ]; then saved="${VAL[$id]}" VAL[$id]="$2"; fi
-  key="$(build_key)"
+  key="${ build_key; }"
   if [ -z "${ESTIMATE[$key]+x}" ] && [ -z "${EST_PID[$key]:-}" ]; then
     build_args
     estimate_part
@@ -2085,21 +2116,21 @@ estimate_poll() {
 # if there is one.
 estimate_of() {
   local key
-  key="$(build_key "$@")"
+  key="${ build_key "$@"; }"
   [ -n "${ESTIMATE[$key]+x}" ] && echo "${ESTIMATE[$key]}"
 }
 
 # Whether the check of the build picks with ID set to VALUE runs.
 estimate_running() {
   local key
-  key="$(build_key "$@")"
+  key="${ build_key "$@"; }"
   [ -n "${EST_PID[$key]:-}" ]
 }
 
 # Starts the checks of every choice of ID, for its picker.
 estimate_choices() {
   local id="$1" k ESTIMATE_PART
-  ESTIMATE_PART="$(part_of "$1")"
+  ESTIMATE_PART="${ part_of "$1"; }"
   shift
   for k in "$@"; do
     [[ $k == "<"* ]] || estimate_start "$id" "$k"
@@ -2123,15 +2154,15 @@ LAUNCH_TEXT=""
 check_build() {
   local text key
   # A change of the build picks stops the check of the picks before.
-  key="$(build_key)"
+  key="${ build_key; }"
   [ -z "$SCREEN_KEY" ] || [ "$SCREEN_KEY" = "$key" ] || estimate_stop "$SCREEN_KEY"
   SCREEN_KEY="$key"
   estimate_start
-  if ! text="$(estimate_of)"; then
+  if ! text="${ estimate_of; }"; then
     LAUNCH_TEXT="checking if osu has to be built…"
     return 0
   fi
-  LAUNCH_TEXT="$(pretty_estimate "$text")"
+  LAUNCH_TEXT="${ pretty_estimate "$text"; }"
 }
 
 # Makes PATHS, the outputs of INSTALLABLES in their order, GC roots in
@@ -2160,7 +2191,7 @@ build() {
   build_args
   OSU_BIN="" EGL_VENDOR_FILE=""
   if [ "${VAL[osu]}" = path ]; then
-    OSU_BIN="$(path_osu)" || die "no osu! in \$PATH"
+    OSU_BIN="${ path_osu; }" || die "no osu! in \$PATH"
   fi
   [ "${#INSTALLABLES[@]}" != 0 ] || return 0
 
@@ -2380,7 +2411,7 @@ take_card() {
           profile="$want"
           # WirePlumber then picks the output, which sets its switches and volume.
           sleep 0.3
-          info "profile of $KEY: $(label cardprofile "${VAL[cardprofile]}")"
+          info "profile of $KEY: ${ label cardprofile "${VAL[cardprofile]}"; }"
         else
           info "warning: could not turn on the profile \"${VAL[cardprofile]#name:}\" of $KEY"
         fi
@@ -2422,7 +2453,11 @@ take_card() {
 }
 
 # PERCENT: its level in dB on PipeWire's volume scale (cubic), e.g. "-18.1".
-volume_db() { awk -v p="$1" 'BEGIN { printf "%.1f", 60 * log(p / 100) / log(10) }'; }
+declare -A VOLUME_DB=()
+volume_db() {
+  [ -n "${VOLUME_DB[$1]:-}" ] || VOLUME_DB[$1]="$(awk -v p="$1" 'BEGIN { printf "%.1f", 60 * log(p / 100) / log(10) }')"
+  echo "${VOLUME_DB[$1]}"
+}
 
 # Sets the card to PERCENT of full volume on PipeWire's scale. The playback controls
 # which are on (or have no switch) go to 0 dB, and Master takes the level, or the
@@ -2430,7 +2465,7 @@ volume_db() { awk -v p="$1" 'BEGIN { printf "%.1f", 60 * log(p / 100) / log(10) 
 # that HDA cards can mix into the output, such as Mic.
 set_volume() {
   local db re="^Simple mixer control '(.*)',([0-9]+)$" line control info controls=() level
-  db="$(volume_db "$1")"
+  db="${ volume_db "$1"; }"
   while IFS= read -r line; do
     [[ $line =~ $re ]] || continue
     control="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"
@@ -2511,7 +2546,7 @@ if have_terminal; then
   remember
 else
   update_card_rates
-  problem="$(problems)"
+  problem="${ problems; }"
   [ -z "$problem" ] || die "$problem"
 fi
 remember_profile
@@ -2535,7 +2570,7 @@ if ! lock framelog >/dev/null; then
     if mkdir -p "${FRAME_LOG%/*}"; then
       export OSU_FRAMEWORK_FRAME_LOG="$FRAME_LOG"
     else
-      info "no frame log: cannot create $(tilde "${FRAME_LOG%/*}")"
+      info "no frame log: cannot create ${ tilde "${FRAME_LOG%/*}"; }"
     fi
   fi
 fi
@@ -2549,14 +2584,14 @@ if [ -z "${FIXED[periods]:-}" ]; then
 fi
 if [ -n "$EGL_VENDOR_FILE" ]; then
   export __EGL_VENDOR_LIBRARY_FILENAMES="$EGL_VENDOR_FILE"
-  info "using the patched Mesa (fixes: $(mesa_fixes))"
+  info "using the patched Mesa (fixes: ${ mesa_fixes; })"
 fi
 
 KEY="${VAL[device]}"
 period="${ALSAFORCE_PERIOD:+$ALSAFORCE_PERIOD frames}"
 buffer="${ALSAFORCE_BUFFER:+$ALSAFORCE_BUFFER frames}"
 if [ "$KEY" != skip ]; then
-  settings="$(rate) Hz, period ${period:-of osu}, buffer ${buffer:-of osu}"
+  settings="${ rate; } Hz, period ${period:-of osu}, buffer ${buffer:-of osu}"
   resolve_device
   set_osu_device
   take_card
@@ -2571,7 +2606,7 @@ fi
 [ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
 [ "${OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE:-}" != 1 ] || info "a game update runs right before each shown frame"
 [ "${OSU_FRAMEWORK_FRAME_PACING_DEADLINE:-}" != 1 ] || info "frame pacing uses the compositor's deadline if it reports one"
-[ -z "${OSU_FRAMEWORK_FRAME_LOG:-}" ] || info "osu writes its frame log to $(tilde "$OSU_FRAMEWORK_FRAME_LOG")"
+[ -z "${OSU_FRAMEWORK_FRAME_LOG:-}" ] || info "osu writes its frame log to ${ tilde "$OSU_FRAMEWORK_FRAME_LOG"; }"
 
 run=("$ALSAFORCE" -- "$OSU_BIN" "$@")
 if [ "${VAL[gamemode]}" = 1 ] && visible gamemode; then
@@ -2627,9 +2662,9 @@ if [ -n "$live" ]; then
   while kill -0 "$live" 2>/dev/null; do
     wait "$live" || true
   done
-  [ "${#record[@]}" = 0 ] || info "the session is in $(tilde "$LAST_SESSION") until the next one. To see it again: osu-perf doctor --live FILE"
+  [ "${#record[@]}" = 0 ] || info "the session is in ${ tilde "$LAST_SESSION"; } until the next one. To see it again: osu-perf doctor --live FILE"
   if [ "$status" != 0 ]; then
-    info "the end of osu's output, from $(tilde "$osu_log"):"
+    info "the end of osu's output, from ${ tilde "$osu_log"; }:"
     tail -n 15 "$osu_log" >&2 || true
   fi
 fi
