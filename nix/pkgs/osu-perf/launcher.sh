@@ -824,12 +824,14 @@ choices() {
 
 # Picks which keep the launch from going ahead.
 problems() {
-  local key="${VAL[device]}" id path
+  local key="${VAL[device]}" id path plays=0
   if [ "$key" != skip ] && [ -z "${DEVICE_NAME[$key]+x}" ]; then
     echo "no playback device $key (see aplay -l); pick another one"
   fi
-  if is_number "${VAL[rate]}" && ! card_plays "${VAL[rate]}"; then
-    [ $? = 2 ] || echo "${DEVICE_NAME[$key]} does not play ${VAL[rate]} Hz (it plays $(card_rates_text)); pick another rate"
+  if is_number "${VAL[rate]}"; then
+    # 2 is unknown, for example while another program plays on the card.
+    card_plays "${VAL[rate]}" || plays=$?
+    [ "$plays" != 1 ] || echo "${DEVICE_NAME[$key]} does not play ${VAL[rate]} Hz (it plays $(card_rates_text)); pick another rate"
   fi
   if [ "${VAL[osu]}" = path ] && ! path_osu >/dev/null; then
     echo "no osu! in \$PATH; pick another osu"
