@@ -19,7 +19,7 @@
 #   ALSAFORCE_PERIOD=FRAMES          (e.g. 64)
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128; else the picked periods × period)
 #   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
-#   OSU_FRAMEWORK_KEY_DELAY=0..20    (in ms; 0 registers clicks at once)
+#   OSU_FRAMEWORK_KEY_DELAY=0..20    (in ms, e.g. 0.5; 0 registers clicks at once)
 #   OSU_FRAMEWORK_FRAME_PACING=1|0
 #   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
 #   OSU_FRAMEWORK_FRAME_PACING_DEADLINE=1|0
@@ -233,7 +233,7 @@ Only the patched build reads it."
 and a click slightly too early, while the cursor still moves to the circle, can hit. Lazer judges it where the cursor was at the press.
 
 In stable, the delay depends on the frame rate. On average, it is half a frame:
-about 0.5 ms at 1000 fps, 1 ms at 480 fps, 4 ms at 120 fps, and 8 ms with VSync at 60 Hz.
+about 0.5 ms at 960 fps, its default from 120 Hz on, 1 ms at 480 fps, its default at 60 Hz, and 4 ms at 120 fps.
 
 Caveats:
 - Hits and hit sounds come later by the same time.
@@ -328,7 +328,7 @@ check() {
     volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
     pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
-    keydelay) [[ $v =~ ^(0|[1-9][0-9]?)$ ]] && [ "$v" -le 20 ] ;;
+    keydelay) [[ $v =~ ^(0|0\.[1-9]|(1?[1-9]|10)(\.[1-9])?|20)$ ]] ;;
     prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
     *)
       [ "$v" = unset ] && return 0
@@ -477,8 +477,8 @@ set_defaults() {
       periods) DEFAULT[$id]=2 ;;
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.
       slots) DEFAULT[$id]=1 ;;
-      # What stable has on average at its default frame limit on a 60 Hz display (480 fps).
-      keydelay) DEFAULT[$id]=1 ;;
+      # What stable has on average at its default frame limit from 120 Hz on (960 fps).
+      keydelay) DEFAULT[$id]=0.5 ;;
       # Compositors without the protocol ignore it: the pacer then works as with it off.
       deadline) DEFAULT[$id]=1 ;;
       fresh) DEFAULT[$id]=1 ;;
@@ -774,6 +774,7 @@ fact() {
     slots:1) echo "recommended" ;;
     slots:*) echo "up to $v× the monitor's Hz" ;;
     keydelay:0) echo "register clicks at once" ;;
+    keydelay:0.5) echo "about like stable at 1000 fps" ;;
     keydelay:1) echo "about like stable at 480 fps" ;;
     keydelay:4) echo "about like stable at 120 fps" ;;
     keydelay:8) echo "about like stable with VSync at 60 Hz" ;;
@@ -886,7 +887,7 @@ choices() {
       return
       ;;
     keydelay)
-      printf '%s\n' 0 1 2 4 8 "${VAL[keydelay]}" | sort -n -u
+      printf '%s\n' 0 0.5 1 2 4 8 "${VAL[keydelay]}" | LC_ALL=C sort -n -u
       return
       ;;
     *) return 0 ;;

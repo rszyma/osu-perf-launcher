@@ -376,13 +376,13 @@ def list_of_choices():
     m.open("Frames and input", "Click delay")
     before = m.line()
     m.press("enter")
-    assert "◉ 1 ms" in m.line() and "○ 2 ms" in m.text()
+    assert "◉ 0.5 ms" in m.line() and re.search("○ 0.*◉ 0.5 ms.*○ 1 ms.*○ 2 ms", m.text().replace("off", "0"), re.S)
     m.press("esc")
     assert m.line() == before and "○" not in m.text() and "│" in m.text()
     m.press("enter", "down")
-    assert "› ○ 2 ms" in m.line(), "the cursor is next to the choice"
+    assert "› ○ 1 ms" in m.line(), "the cursor is next to the choice"
     m.press("enter")
-    assert "2 ms ●" in m.line() and "○" not in m.text()
+    assert " 1 ms ●" in m.line() and "○" not in m.text()
     m.press("u")
     assert m.line() == before
     m.press("enter", "1", "5", "backspace", "7", "enter")
@@ -466,13 +466,13 @@ def undo():
     m.press("right")
     m.go("Click delay")
     m.press("right", "u")
-    assert "1 ms" in m.line() and "●" not in m.line(), "undoes the setting"
+    assert "0.5 ms" in m.line() and "●" not in m.line(), "undoes the setting"
     assert re.search(r"Fresh input +off ●", m.text()), "and only this one"
     m.press("u")
     assert "nothing changed here" in m.screen.display[1]
     # In the list too.
     m.press("right", "enter", "u")
-    assert re.search(r"Click delay +1 ms$", m.line()) and "○" not in m.text()
+    assert re.search(r"Click delay +0.5 ms$", m.line()) and "○" not in m.text()
     m.press("esc")
     m.open("Sound", "Sample rate")
     m.press("right", "right")
@@ -501,7 +501,7 @@ def left_and_right():
     # Presses which arrive together all count, also another key after them.
     os.write(m.fd, (KEYS["right"] * 3 + KEYS["up"]).encode())
     m.wait(lambda: "Update rate" in m.line())
-    assert re.search(r"Click delay +4 ms", m.text())
+    assert re.search(r"Click delay +2 ms", m.text())
 
 
 def sound_needs_a_device():
