@@ -253,7 +253,9 @@ def list_of_choices():
     assert "◉ 1 ms" in m.line() and "○ 2 ms" in m.text()
     m.press("esc")
     assert m.line() == before and "○" not in m.text() and "│" in m.text()
-    m.press("enter", "down", "enter")
+    m.press("enter", "down")
+    assert "› ○ 2 ms" in m.line(), "the cursor is next to the choice"
+    m.press("enter")
     assert "2 ms ●" in m.line() and "● last launch: 1 ms" in m.text() and "○" not in m.text()
     m.press("u")
     assert m.line() == before

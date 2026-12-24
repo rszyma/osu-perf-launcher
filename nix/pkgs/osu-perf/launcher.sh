@@ -1157,7 +1157,7 @@ menu() {
         label="${labels[i]}"
         # Only the first column gets the highlight. Two spaces end it.
         [[ $label =~ $first_column ]]
-        step="${BASH_REMATCH[3]}" lead="${BASH_REMATCH[1]}" out+=$'\e[2K'
+        step="${BASH_REMATCH[3]}" lead="${BASH_REMATCH[1]%"$GRAY"}" out+=$'\e[2K'
         # In a list far to the right, the mark is next to the choice.
         if [[ $lead == *"      " ]]; then
           out+="  ${lead%  }"$'\e[38;5;212m› '
