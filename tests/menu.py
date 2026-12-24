@@ -312,7 +312,7 @@ def only_the_picked_osu_is_explained():
     m.open("osu! ", "│ osu  ")
     assert re.search(r"patched +⚠ unofficial: scores are not submitted, no pp$", m.line())
     assert m.text().count("not submitted") == 1
-    names = {"patched": "with the latency patches", "lazer-tracking": "ppy's official build", "installed": "installed on this computer"}
+    names = {"patched": "with the latency patches", "lazer-tracking": "ppy's official build", "system osu!": "installed on this computer"}
     for name, text in names.items():
         for _ in range(3):
             if name in m.line():
@@ -321,7 +321,7 @@ def only_the_picked_osu_is_explained():
         assert [n for n, t in names.items() if t in m.text()] == [name], name
     m.press("enter")
     for name, text in names.items():
-        m.go(("◉ " if name == "installed" else "○ ") + name)
+        m.go(("◉ " if name == "system osu!" else "○ ") + name)
         assert [n for n, t in names.items() if t in m.text()] == [name], name
 
 
@@ -333,6 +333,21 @@ def list_of_an_unused_setting_closes():
     m.press("right")
     assert "—" in m.text() and "○" not in m.text()
     assert "enter open" in m.text() and "enter pick" not in m.text()
+
+
+def system_osu_is_missing():
+    class NoOsu(Launcher):
+        def script(self, name, text):
+            if name != "osu!":
+                super().script(name, text)
+
+    m = NoOsu(osu="path")
+    m.go("osu!")
+    assert re.search(r"osu! +system osu! +⚠ not found in \$PATH$", m.line()), m.line()
+    m.open("osu! ", "│ osu  ")
+    assert re.search(r"osu +system osu! +⚠ not found in \$PATH$", m.line()), m.line()
+    m.press("enter")
+    assert re.search(r"◉ system osu! +⚠ not found in \$PATH$", m.line()), m.line()
 
 
 def sources():
@@ -577,7 +592,7 @@ TESTS = [
     no_gray_values_extras, no_gray_summaries,
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices, sources, undo,
     list_of_an_unused_setting_closes,
-    only_the_picked_osu_is_explained,
+    only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
     profiles, rename_a_profile, what_is_left_to_build,
 ]  # fmt: skip

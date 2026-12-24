@@ -570,12 +570,7 @@ label() {
   case "$1:$2" in
     osu:source) echo patched ;;
     osu:release) echo lazer-tracking ;;
-    osu:path)
-      case "${ path_kind; }" in
-        official | patched | unofficial) echo "installed, ${ path_kind; }" ;;
-        *) echo installed ;;
-      esac
-      ;;
+    osu:path) echo "system osu!" ;;
     device:skip) echo "as set in osu" ;;
     cardprofile:name:*) echo "${PROFILE_DESC[${2#name:}]:-${2#name:}}" ;;
     volume:desktop) echo "desktop volume" ;;
@@ -656,7 +651,7 @@ warning() {
     osu:source) warn "unofficial: scores are not submitted, no pp" ;;
     osu:path)
       case "${ path_kind; }" in
-        missing) warn "no osu! in \$PATH" ;;
+        missing) warn "not found in \$PATH" ;;
         patched | unofficial) warn "unofficial: scores are not submitted, no pp" ;;
       esac
       ;;
@@ -688,8 +683,8 @@ fact() {
     osu:release) echo "official, newest release" ;;
     osu:path)
       case "${ path_kind; }" in
-        missing) warn "no osu! in \$PATH" ;;
-        official) ;;
+        missing) warn "not found in \$PATH" ;;
+        official) echo official ;;
         unknown) echo "a build of unknown origin" ;;
         *) warn "scores are not submitted" ;;
       esac
@@ -751,7 +746,7 @@ describe() {
       ;;
     osu:path)
       if [ "${ path_kind; }" = missing ]; then
-        echo "The osu! which is installed on this computer. There is none in \$PATH."
+        echo "The osu! which is installed on this computer. None was found in \$PATH."
       else
         echo "The osu! which is installed on this computer, without a build: ${ path_osu; }"
       fi
