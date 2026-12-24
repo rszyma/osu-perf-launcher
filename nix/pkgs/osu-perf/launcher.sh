@@ -113,6 +113,7 @@ notify() {
 # "<card id>,<device>  <card number>  <BASS device name>".
 # BASS names a device "<card name>: <pcm name>", the bracketed parts of:
 #   card 3: DX1 [DX1], device 0: USB Audio [USB Audio]
+# Read it to the end: where SIGPIPE is ignored, as in systemd services, stopping earlier gives errors.
 list_devices() {
   local line re='^card ([0-9]+): ([^ ]+) \[([^]]*)\], device ([0-9]+): .* \[([^]]*)\]$'
   aplay -l 2>/dev/null | while IFS= read -r line; do
@@ -2213,11 +2214,11 @@ PROFILES_OF="" PROFILE_NOW=""
 PROFILE_NAMES=()
 declare -A PROFILE_DESC=() PROFILE_AVAILABLE=()
 update_card_profiles() {
-  local key="${VAL[device]}" k idx="" name desc available now
+  local key="${VAL[device]}" k i idx="" name desc available now
   [ "$key" != "$PROFILES_OF" ] || return 0
   PROFILES_OF="$key" PROFILE_NOW="" PROFILE_NAMES=() PROFILE_DESC=() PROFILE_AVAILABLE=()
   [ "$key" != skip ] || return 0
-  while IFS=$'\t' read -r k idx _; do [ "$k" != "$key" ] || break; idx=""; done < <(list_devices)
+  while IFS=$'\t' read -r k i _; do [ "$k" != "$key" ] || idx="$i"; done < <(list_devices)
   [ -n "$idx" ] || return 0
   while IFS=$'\t' read -r now available name desc; do
     [ "$now" != 1 ] || PROFILE_NOW="$name"
@@ -2231,12 +2232,11 @@ update_card_profiles() {
 }
 
 update_card_rates() {
-  local key="${VAL[device]}" k idx name dev file line rates="" in_playback=0 re
+  local key="${VAL[device]}" k i idx="" dev file line rates="" in_playback=0 re
   [ "$key" != "$CARD_RATES_OF" ] || return 0
   CARD_RATES_OF="$key" CARD_RATES=""
   [ "$key" != skip ] || return 0
-  idx=""
-  while IFS=$'\t' read -r k idx name; do [ "$k" != "$key" ] || break; idx=""; done < <(list_devices)
+  while IFS=$'\t' read -r k i _; do [ "$k" != "$key" ] || idx="$i"; done < <(list_devices)
   [ -n "$idx" ] || return 0
   dev="${key##*,}"
   file="/proc/asound/card$idx/stream$dev"
@@ -2300,9 +2300,9 @@ resolve_device() {
   while IFS=$'\t' read -r key idx name; do
     if [ "$key" = "$KEY" ]; then
       CARD_INDEX="$idx" BASS_NAME="$name"
-      break
+    elif [ -z "$CARD_INDEX" ]; then
+      earlier+=("$name")
     fi
-    earlier+=("$name")
   done < <(list_devices)
   [ -n "$CARD_INDEX" ] || die "no playback device $KEY (see aplay -l)"
   for name in "${earlier[@]}"; do
