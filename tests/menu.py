@@ -25,7 +25,7 @@ import pyte
 
 KEYS = {
     "up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D",
-    "enter": "\r", "esc": "\x1b", "backspace": "\x7f", "quit": "\x11",
+    "enter": "\r", "esc": "\x1b", "backspace": "\x7f", "quit": "\x11", "save": "\x13",
 }  # fmt: skip
 FRAME_END = b"\x1b[?2026l"
 PINK = "ff87d7"
@@ -177,6 +177,26 @@ def launch_saves_and_quit_does_not():
     m.start()
     m.open("Graphics", "Display protocol")
     assert "●" not in m.text() and m.line() == after.replace(" ●", "")
+
+
+def ctrl_s_saves():
+    m = Launcher(osu="path")
+    m.open("Graphics", "Display protocol")
+    m.press("right")
+    after = m.line()
+    assert "●" in after and "ctrl+s" not in m.text().lower()
+    m.press("save")
+    assert 'saved the profile "default"' in m.screen.display[1]
+    assert "●" not in m.text() and m.line() == after.replace(" ●", "")
+    assert m.saved("display-protocol") == "x11"
+    # An open list stays open.
+    m.go("Profile", "up")
+    m.press("enter", "save")
+    assert "◉ default" in m.line() and 'saved the profile "default"' in m.screen.display[1]
+    m.quit()
+    m.start()
+    m.open("Graphics", "Display protocol")
+    assert m.line() == after.replace(" ●", "")
 
 
 def layout():
@@ -791,7 +811,7 @@ def what_is_left_to_build():
 
 
 TESTS = [
-    launch_saves_and_quit_does_not, layout, only_the_name_is_highlighted,
+    launch_saves_and_quit_does_not, ctrl_s_saves, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
     no_gray_values_extras, no_gray_summaries,
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,

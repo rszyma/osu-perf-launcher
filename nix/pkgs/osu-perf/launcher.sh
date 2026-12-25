@@ -1080,7 +1080,7 @@ remember_profile() {
   fi
 }
 
-# Switches to profile NAME. Asks first if picks have changed, as only Launch saves them.
+# Switches to profile NAME. Asks first if picks have changed, as only Launch and Ctrl+S save them.
 switch_profile() {
   if has_changes &&
     ! gum confirm "Drop the changes of the profile \"$PROFILE\"?" --default=false; then
@@ -1092,7 +1092,7 @@ switch_profile() {
 }
 
 # Reads one key press -> KEY: up, down, left, right, home, end, pgup, pgdn,
-# enter, esc, del, quit, or the character; or "timeout" after TIMEOUT seconds, if given.
+# enter, esc, del, quit, save, or the character; or "timeout" after TIMEOUT seconds, if given.
 NEXT_KEY=""
 read_key() {
   local k a="" b="" status=0
@@ -1111,6 +1111,7 @@ read_key() {
   fi
   case "$k" in
     $'\x11') KEY=quit ;;
+    $'\x13') KEY=save ;;
     "") KEY=enter ;;
     $'\e')
       IFS= read -rsn1 -t 0.05 a || true
@@ -1302,7 +1303,7 @@ menu() {
       down | j) cur=$(((cur + 1) % n)) step=1 ;;
       home | pgup) cur=0 step=1 ;;
       end | pgdn) cur=$((n - 1)) step=-1 ;;
-      enter | left | right | del | h | l | esc | quit | u | r)
+      enter | left | right | del | h | l | esc | quit | save | u | r)
         case "$KEY" in h) KEY=left ;; l) KEY=right ;; u) KEY=undo ;; r) KEY=rename ;; esac
         PICKED="${keys[cur]}" ACTION="$KEY"
         [ "$KEY" != esc ] && [ "$KEY" != quit ] || return 1
@@ -1883,7 +1884,7 @@ main_menu() {
   # Output between two frames would move the screen down: errors of building
   # the rows and of left and right show on the status line instead.
   errors="$(mktemp)"
-  # Else the terminal keeps Ctrl+Q for itself.
+  # Else the terminal keeps Ctrl+Q and Ctrl+S for itself.
   TTY_STATE="$(stty -g)"
   stty -ixon
   check_compositor_deadline
@@ -2004,6 +2005,13 @@ main_menu() {
     MENU_POLL="" MENU_ABOUT=() MENU_TYPE=""
     at="$PICKED"
     case "$ACTION:$PICKED" in
+      # Not in the hints: Launch saves too.
+      save:*)
+        remember
+        load_profile
+        remember_profile
+        STATUS="saved the profile \"$PROFILE\""
+        ;;
       enter:launch | enter:launch_live)
         [ "$PICKED" != launch_live ] || LIVE_VIEW=1
         problem="${ problems; }"
