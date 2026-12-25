@@ -32,6 +32,7 @@
 }:
 let
   live = callPackage ./live/package.nix { };
+  card = callPackage ./card/package.nix { };
 
   doctor = writeShellApplication {
     name = "osu-perf-doctor";
@@ -94,6 +95,13 @@ symlinkJoin {
     launcher
     desktopItem
   ];
-  passthru = { inherit doctor launcher live; };
+  passthru = {
+    inherit
+      card
+      doctor
+      launcher
+      live
+      ;
+  };
   meta.mainProgram = "osu-perf";
 }

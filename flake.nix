@@ -122,6 +122,11 @@
               python3 ${./tests/menu.py} ${self.packages.${system}.osu-perf}/bin/osu-perf | tee $out
             '';
 
+        # In a VM with an emulated sound card.
+        card = pkgs.testers.runNixOSTest (
+          import ./tests/card.nix { inherit (self.packages.${system}.osu-perf) card; }
+        );
+
         # The links between the README and the docs, with their #headings and pictures. Links to
         # other sites are not checked, as a build has no network.
         links =
