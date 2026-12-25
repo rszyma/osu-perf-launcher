@@ -76,6 +76,8 @@
           inherit lockedVersions;
         };
         doctor = osu-perf.doctor;
+        # `osu-perf doctor --watch` fetches it when it runs.
+        inherit (inputs.nixpkgs.legacyPackages.${system}) bpftrace;
       };
     in
     {

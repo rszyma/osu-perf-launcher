@@ -8,8 +8,8 @@
   writeShellApplication,
   makeDesktopItem,
   symlinkJoin,
+  stdenv,
   alsa-utils, # aplay, alsactl
-  bpftrace, # doctor --watch
   coreutils, # realpath, mktemp, chmod --reference, sort
   gawk,
   git, # branches of local clones
@@ -24,7 +24,8 @@
   wireplumber, # wpctl
   xdg-terminal-exec,
   alsaforce,
-  # The flake that builds osu, by default the one this package comes from.
+  # The flake that builds osu, and has the bpftrace for the doctor. By default the one this package
+  # comes from.
   flake,
   # The glibc and the gcc that this flake builds osu with, if they are known.
   lockedVersions ? null,
@@ -35,7 +36,6 @@ let
   doctor = writeShellApplication {
     name = "osu-perf-doctor";
     runtimeInputs = [
-      bpftrace
       coreutils
       gawk
       gnugrep
@@ -44,7 +44,9 @@ let
       pipewire
     ];
     text = ''
-      LIVE=${lib.getExe live}
+      # Shows only the frames of the patched osu, which is built for x86_64.
+      LIVE=${lib.optionalString stdenv.hostPlatform.isx86_64 (lib.getExe live)}
+      SELF_FLAKE=${lib.escapeShellArg flake}
       WATCH_BT=${./watch.bt}
       WATCH_AMDGPU_BT=${./watch-amdgpu.bt}
       WATCH_SOUND_BT=${./watch-sound.bt}

@@ -28,16 +28,30 @@ usage() {
   exit 2
 }
 
+# Prints the path of bpftrace. It comes with all of LLVM and clang (1.7 GiB), so it is fetched on its
+# first use. Runs before sudo, as the user.
+fetch_bpftrace() {
+  echo "getting bpftrace: the first time, this downloads up to 1.7 GiB" >&2
+  nix build --no-link --print-out-paths "$SELF_FLAKE#bpftrace^out" || {
+    echo "osu-perf-doctor: cannot get bpftrace" >&2
+    return 1
+  }
+}
+
 pid="" json=0
 case "${1:-}" in
   --live)
     shift
+    if [ -z "$LIVE" ]; then
+      echo "osu-perf-doctor: no live view here, as the patched osu! is only built for x86_64" >&2
+      exit 1
+    fi
     exec env OSU_PERF_DOCTOR="$0" "$LIVE" "$@"
     ;;
   --watch)
     args=("$@")
     shift
-    slow_us=500 all=0
+    slow_us=500 all=0 bpftrace=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --all) all=1 ;;
@@ -46,13 +60,18 @@ case "${1:-}" in
           slow_us="$2"
           shift
           ;;
+        --bpftrace) # from the call below
+          bpftrace="${2:-}"
+          shift
+          ;;
         *) usage ;;
       esac
       shift
     done
+    [ -n "$bpftrace" ] || bpftrace="$(fetch_bpftrace)" || exit 1
     if [ "$(id -u)" != 0 ]; then
       echo "--watch traces the kernel with bpftrace, which needs root: running it with sudo" >&2
-      exec sudo -- "$0" "${args[@]}"
+      exec sudo -- "$0" "${args[@]}" --bpftrace "$bpftrace"
     fi
     prog="$(cat "$WATCH_BT")"
     amdgpu=0
@@ -75,19 +94,23 @@ case "${1:-}" in
     done
     # The type of an empty map would be unknown.
     prog+=$'\nBEGIN\n{\n\t@name[(int64)-1] = "";\n'"$names}"
-    exec bpftrace --no-warnings -B line -e "$prog" "$((slow_us * 1000))" "$all" "$amdgpu"
+    exec "$bpftrace/bin/bpftrace" --no-warnings -B line -e "$prog" "$((slow_us * 1000))" "$all" "$amdgpu"
     ;;
   --watch-sound)
-    [ $# = 1 ] || usage
+    case "$#:${2:-}" in
+      1:) bpftrace="$(fetch_bpftrace)" || exit 1 ;;
+      3:--bpftrace) bpftrace="$3" ;; # from the call below
+      *) usage ;;
+    esac
     if [ "$(id -u)" != 0 ]; then
       echo "--watch-sound traces the kernel with bpftrace, which needs root: running it with sudo" >&2
-      exec sudo -- "$0" --watch-sound
+      exec sudo -- "$0" --watch-sound --bpftrace "$bpftrace"
     fi
     if [ ! -d /sys/module/snd_pcm ]; then
       echo "no sound card: the kernel module snd_pcm is not loaded" >&2
       exit 1
     fi
-    exec bpftrace --no-warnings -B line "$WATCH_SOUND_BT"
+    exec "$bpftrace/bin/bpftrace" --no-warnings -B line "$WATCH_SOUND_BT"
     ;;
 esac
 while [ $# -gt 0 ]; do
