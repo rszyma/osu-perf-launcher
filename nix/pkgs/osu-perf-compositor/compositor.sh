@@ -41,10 +41,33 @@ if [ "$window" = 0 ]; then
     fi
   fi
 fi
-[ -e /run/opengl-driver ] ||
-  die "there is no graphics driver in /run/opengl-driver." \
-    "NixOS: set hardware.graphics.enable = true." \
-    "Other systems: set up the GPU support of Home Manager (targets.genericLinux.gpu)."
+# Whether the only GPUs are NVIDIA cards with NVIDIA's own driver, which Mesa cannot use.
+only_nvidia() {
+  local driver nvidia=1
+  for driver in /sys/class/drm/card*/device/driver; do
+    [ -e "$driver" ] || continue
+    [ "$(basename "$(realpath "$driver")")" = nvidia ] || return 1
+    nvidia=0
+  done
+  return "$nvidia"
+}
+
+# Programs from Nix look for the graphics driver there, but only NixOS has it. On other systems,
+# niri gets the Mesa of its own nixpkgs, which is not downloaded unless it is needed.
+if [ ! -e /run/opengl-driver ]; then
+  [ ! -e /etc/NIXOS ] || die "there is no graphics driver. Set hardware.graphics.enable = true."
+  ! only_nvidia ||
+    die "the NVIDIA driver works here only with the GPU support of Home Manager:" \
+      "https://github.com/nix-community/home-manager/blob/master/docs/manual/usage/gpu-non-nixos.md"
+  roots="${XDG_STATE_HOME:-$HOME/.local/state}/osu-perf-launcher/gc-roots"
+  mkdir -p "$roots"
+  echo "Getting the graphics driver Mesa from Nix (a download of some hundred MB at the first start)."
+  mesa="$(nix build --out-link "$roots/mesa" --print-out-paths "$SELF_FLAKE#mesa^out")" ||
+    die "could not get the graphics driver, see above."
+  export OSU_PERF_NIRI_MESA=1 # session.sh keeps the variables below from osu!
+  export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa/share/glvnd/egl_vendor.d/50_mesa.json"
+  export GBM_BACKENDS_PATH="$mesa/lib/gbm" LIBGL_DRIVERS_PATH="$mesa/lib/dri"
+fi
 
 # The system's Mesa needs a glibc and a libstdc++ at least as new as its own. With older ones, niri
 # starts without a display.

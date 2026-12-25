@@ -1,6 +1,12 @@
 # Runs inside of niri: sets the refresh rate, opens the launcher on the fastest output, and quits
 # niri after it.
 
+# They are for niri. The launcher finds the driver for osu! itself, and an installed osu! uses the one
+# of the system.
+if [ -n "${OSU_PERF_NIRI_MESA:-}" ]; then
+  unset OSU_PERF_NIRI_MESA __EGL_VENDOR_LIBRARY_FILENAMES GBM_BACKENDS_PATH LIBGL_DRIVERS_PATH
+fi
+
 quit() {
   niri msg action quit --skip-confirmation
 }

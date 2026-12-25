@@ -83,6 +83,7 @@
         tty = pkgs.callPackage ./nix/pkgs/osu-perf-compositor/package.nix {
           inherit (inputs.niri.packages.${system}) niri;
           inherit (self.packages.${system}) osu-perf;
+          flake = "path:${self}";
         };
 
         # osu!lazer built from the osu and osu-framework branches with the latency patches.
@@ -94,6 +95,8 @@
         # The stock release, for comparison.
         osu-release = inputs.lazer-tracking.packages.${system}.lazer;
 
+        # The graphics driver for systems without /run/opengl-driver, which is all but NixOS.
+        inherit (pkgs) mesa;
       }
       // mesaFixes;
 

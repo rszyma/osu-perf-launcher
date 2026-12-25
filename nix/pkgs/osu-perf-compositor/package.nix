@@ -14,6 +14,8 @@
   xwayland-satellite, # osu! on X11
   niri,
   osu-perf,
+  # The flake with the Mesa for systems without /run/opengl-driver.
+  flake,
 }:
 let
   session = writeShellApplication {
@@ -47,6 +49,7 @@ writeShellApplication {
     GLIBC=${glibc.version}
     GCC=${stdenv.cc.cc.version}
     NIRI_KDL=${./niri.kdl}
+    SELF_FLAKE=${lib.escapeShellArg flake}
     SESSION=${lib.getExe session}
   ''
   + builtins.readFile ./compositor.sh;

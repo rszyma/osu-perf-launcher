@@ -2173,6 +2173,24 @@ needs_system_nixpkgs() {
   [ -n "$NEEDS_SYSTEM" ]
 }
 
+# Whether the only GPUs are NVIDIA cards with NVIDIA's own driver, which Mesa cannot use.
+only_nvidia() {
+  local driver nvidia=1
+  for driver in /sys/class/drm/card*/device/driver; do
+    [ -e "$driver" ] || continue
+    [ "$(basename "$(realpath "$driver")")" = nvidia ] || return 1
+    nvidia=0
+  done
+  return "$nvidia"
+}
+
+# Whether osu needs Mesa from Nix: a build from Nix looks for the driver in /run/opengl-driver, which
+# only NixOS has. An installed osu uses the driver of its system.
+needs_driver() {
+  [ ! -e /run/opengl-driver ] && [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] &&
+    [ "${VAL[osu]}" != path ] && ! only_nvidia
+}
+
 # The fixes picked for the patched Mesa, as in the names of its flake outputs.
 mesa_fixes() {
   case "${VAL[mesa_trim]}${VAL[mesa_scanout]}" in
@@ -2203,7 +2221,11 @@ build_args() {
       OVERRIDES+=(--override-input lazer-tracking "$ref" --option tarball-ttl 0)
       ;;
   esac
-  [ "${VAL[mesa]}" = off ] || ! visible mesa || INSTALLABLES+=("$RECIPES#mesa-fix-${ mesa_fixes; }^out")
+  if [ "${VAL[mesa]}" != off ] && visible mesa; then
+    INSTALLABLES+=("$RECIPES#mesa-fix-${ mesa_fixes; }^out")
+  elif needs_driver; then
+    INSTALLABLES+=("$RECIPES#mesa^out")
+  fi
   [ "${#INSTALLABLES[@]}" = 0 ] || command -v nix >/dev/null ||
     die "nix not found: osu-perf builds osu with the system's nix"
 }
@@ -2440,7 +2462,7 @@ keep_builds() {
 build() {
   local out paths=() builder status
   build_args
-  OSU_BIN="" EGL_VENDOR_FILE=""
+  OSU_BIN="" EGL_VENDOR_FILE="" DRIVER=""
   if [ "${VAL[osu]}" = path ]; then
     OSU_BIN="${ path_osu; }" || die "no osu! in \$PATH"
   fi
@@ -2480,6 +2502,9 @@ build() {
   if [ "${VAL[mesa]}" != off ] && visible mesa; then
     EGL_VENDOR_FILE="${paths[0]}/share/glvnd/egl_vendor.d/50_mesa.json"
     [ -r "$EGL_VENDOR_FILE" ] || die "the patched Mesa has no $EGL_VENDOR_FILE"
+    ! needs_driver || DRIVER="${paths[0]}"
+  elif needs_driver; then
+    DRIVER="${paths[0]}"
   fi
 }
 
@@ -2832,6 +2857,16 @@ if [ -z "${FIXED[periods]:-}" ]; then
   else
     unset ALSAFORCE_BUFFER
   fi
+fi
+if [ -n "$DRIVER" ]; then
+  export __EGL_VENDOR_LIBRARY_FILENAMES="$DRIVER/share/glvnd/egl_vendor.d/50_mesa.json"
+  export LIBGL_DRIVERS_PATH="$DRIVER/lib/dri" GBM_BACKENDS_PATH="$DRIVER/lib/gbm"
+  # The Vulkan renderer of osu.
+  printf -v VK_DRIVER_FILES '%s:' "$DRIVER"/share/vulkan/icd.d/*.json
+  export VK_DRIVER_FILES="${VK_DRIVER_FILES%:}"
+  # On X11, osu uses GLX, which has no variable for the path of its driver.
+  [ "${ video; }" != x11 ] || export LD_LIBRARY_PATH="$DRIVER/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  info "using Mesa from Nix, as there is no /run/opengl-driver"
 fi
 if [ -n "$EGL_VENDOR_FILE" ]; then
   export __EGL_VENDOR_LIBRARY_FILENAMES="$EGL_VENDOR_FILE"
