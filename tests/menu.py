@@ -394,9 +394,9 @@ def list_of_choices():
 def only_the_picked_osu_is_explained():
     m = Launcher()
     m.open("osu! ", "│ osu  ")
-    assert re.search(r"patched +⚠ unofficial: scores are not submitted, no pp$", m.line())
+    assert re.search(r"patched osu! +⚠ unofficial: scores are not submitted, no pp$", m.line())
     assert m.text().count("not submitted") == 1
-    names = {"patched": "with the latency patches", "lazer-tracking": "ppy's official build", "system osu!": "installed on this computer"}
+    names = {"patched osu!": "with the latency patches", "lazer-tracking": "ppy's official build, packaged in https://github.com/", "system osu!": "installed on this computer"}
     for name, text in names.items():
         for _ in range(3):
             if name in m.line():
@@ -457,7 +457,7 @@ def sources():
         m.press("enter")
         assert "◉ " + value.split(" ·")[0] in m.line()
     m.press("esc", "esc")
-    assert "patched · osu: branch my-branch" in m.line()
+    assert "patched osu! · osu: branch my-branch" in m.line()
 
 
 def key_delay_warns():

@@ -606,7 +606,7 @@ card_profile_name() {
 # How the screen shows value V: "on" and "off" for 1 and 0, short paths.
 label() {
   case "$1:$2" in
-    osu:source) echo patched ;;
+    osu:source) echo "patched osu!" ;;
     osu:release) echo lazer-tracking ;;
     osu:path) echo "system osu!" ;;
     device:skip) echo "as set in osu" ;;
@@ -796,14 +796,16 @@ fact() {
 
 # describe ID V: what else to know about the choice V, below the list. Empty if there is nothing.
 describe() {
-  local id="$1" v="$2"
+  local id="$1" v="$2" src
   [ "$v" != "<typed>" ] || return 0
   case "$id:$v" in
     osu:source)
       echo "osu! and osu-framework with the latency patches, built on this computer from the two sources below. That takes 1-2 minutes after a change."
       ;;
     osu:release)
-      echo "ppy's official build of the newest release, repackaged by $(original_ref lazer-tracking || echo "the lazer-tracking flake on GitHub"). Scores are submitted."
+      src="${ original_ref lazer-tracking; }" || src="the lazer-tracking flake on GitHub"
+      if [[ "$src" =~ ^github:([^/]+/[^/?]+) ]]; then src="https://github.com/${BASH_REMATCH[1]}"; fi
+      echo "ppy's official build, packaged in $src. It is the newest release, and scores are submitted."
       echo
       echo "It does not have the latency patches, so frame pacing, the update rate and the key delay do not apply."
       ;;
