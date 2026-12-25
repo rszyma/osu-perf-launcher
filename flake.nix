@@ -100,16 +100,33 @@
       }
       // mesaFixes;
 
-      checks.${system}.menu =
-        pkgs.runCommand "osu-perf-menu-test"
-          {
-            nativeBuildInputs = [
-              (pkgs.python3.withPackages (p: [ p.pyte ]))
-              pkgs.gitMinimal
-            ];
-          }
-          ''
-            python3 ${./tests/menu.py} ${self.packages.${system}.osu-perf}/bin/osu-perf | tee $out
-          '';
+      checks.${system} = {
+        menu =
+          pkgs.runCommand "osu-perf-menu-test"
+            {
+              nativeBuildInputs = [
+                (pkgs.python3.withPackages (p: [ p.pyte ]))
+                pkgs.gitMinimal
+              ];
+            }
+            ''
+              python3 ${./tests/menu.py} ${self.packages.${system}.osu-perf}/bin/osu-perf | tee $out
+            '';
+
+        # The links between the README and the docs, with their #headings and pictures. Links to
+        # other sites are not checked, as a build has no network.
+        links =
+          pkgs.runCommand "osu-perf-links-test"
+            {
+              nativeBuildInputs = [
+                pkgs.lychee
+                pkgs.cacert # lychee does not start without certificates
+              ];
+            }
+            ''
+              cd ${self}
+              lychee --offline --include-fragments --no-progress README.md docs/*.md | tee $out
+            '';
+      };
     };
 }
