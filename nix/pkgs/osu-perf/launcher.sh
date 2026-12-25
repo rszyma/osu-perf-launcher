@@ -63,6 +63,9 @@ STATE="${XDG_STATE_HOME:-$HOME/.local/state}/osu-perf-launcher"
 DEFAULT_RATE=44100
 DEFAULT_PERIOD_MS=10
 DEFAULT_UPDATE_RATE=1000
+# The launcher's period size for a picked card, in frames at osu's sample rate. With osu's own,
+# the buffer stays at 20 ms, and exclusive ALSA gains little.
+CARD_PERIOD=128
 # osu-framework keeps its settings, the audio device among them, here.
 FRAMEWORK_INI="${XDG_DATA_HOME:-$HOME/.local/share}/osu/framework.ini"
 # The frame log of the Frame log row. osu empties it at each start.
@@ -221,7 +224,7 @@ A rate the card does not support falls back to another one, which can be worse
 (\`osu-perf doctor\` shows the rate the card got while osu runs). If unsure, keep 44100 Hz."
   [period]="The game writes audio once per period. Shorter periods give it less time to write the next one.
 The latency comes from the buffer (the row below), a whole number of periods.
-At default, osu keeps its own period and buffer, and the buffer row does not apply."
+At the osu default, osu keeps its own period and a buffer of 20 ms, and the buffer row does not apply."
   [periods]="The buffer, in periods of the period size above. osu keeps it nearly full, so hit sounds wait about its length.
 Crackles can come only under CPU load, and as rarely as once a minute or two: play a few full maps before you keep a setting. Almost all cards need at least 2: with 1 there is nothing to play while
 the game writes."
@@ -483,6 +486,7 @@ set_defaults() {
       framelog) DEFAULT[$id]=0 ;;
       # Its default config can pin osu to a few cores (pin_cores).
       gamemode) DEFAULT[$id]=0 ;;
+      period) DEFAULT[$id]=$CARD_PERIOD ;;
       # Most cards need at least 2.
       periods) DEFAULT[$id]=2 ;;
       # Not unset: osu-framework's own default draws as many as the frame limiter allows.
@@ -551,6 +555,16 @@ load() {
       die "no remembered audio device: start osu-perf once from a terminal, or set OSU_PERF_LAUNCHER_CARD"
     VAL[$id]="${DEFAULT[$id]}"
   done
+  if [ "${ORIGIN[period]}" = default ]; then
+    if [ -n "${ALSAFORCE_BUFFER:-}" ]; then
+      # Only the buffer was asked for, and it can be shorter than two of the default periods.
+      VAL[period]="unset"
+    else
+      # About as long at a higher sample rate, as 128 frames at 192000 Hz are only 0.67 ms.
+      for ((v = ${ rate; }; v * 2 > DEFAULT_RATE * 3; v /= 2)); do VAL[period]=$((VAL[period] * 2)); done
+    fi
+    DEFAULT[period]="${VAL[period]}"
+  fi
 
   # Earlier versions kept a buffer size in frames: it becomes whole periods.
   local buffer=""
@@ -695,7 +709,13 @@ warning() {
       esac
       ;;
     device:skip) ;;
-    device:*) [ -n "${DEVICE_NAME[${VAL[device]}]+x}" ] || warn "not plugged in" ;;
+    device:*)
+      if [ -z "${DEVICE_NAME[${VAL[device]}]+x}" ]; then
+        warn "not plugged in"
+      elif [ "$CARD_USB_SPEED" = 12 ]; then
+        warn "at USB 1 speed, sound comes about 1 ms later: try another USB port, without a hub"
+      fi
+      ;;
     cardprofile:name:*)
       # Without PipeWire, no profiles are known.
       if [ "${#PROFILE_NAMES[@]}" != 0 ]; then
@@ -703,6 +723,12 @@ warning() {
           missing) warn "this card has no such profile" ;;
           no) warn "nothing is plugged in for this profile" ;;
         esac
+      fi
+      ;;
+    period:[0-9]*)
+      # snd-usb-audio rounds shorter ones up, as the card gets one packet per ms.
+      if [ "$CARD_USB_SPEED" = 12 ] && ((VAL[period] * 1000 < ${ rate; })); then
+        warn "too short for USB 1 speed: the card uses 1 ms or more, at least $(((${ rate; } + 999) / 1000)) frames"
       fi
       ;;
     rate:unset) ;;
@@ -2517,6 +2543,7 @@ build() {
 # USB cards list theirs in /proc (also while PipeWire uses the card); others
 # tell them when opened, which fails while the card is busy.
 CARD_RATES="" CARD_RATES_OF=""
+CARD_USB_SPEED="" # in Mbit/s, empty for other cards
 # The profiles which PipeWire has for the picked card, without "off": their names in its order, and
 # by name their descriptions and whether something is plugged in for them (yes, no or unknown).
 PROFILES_OF="" PROFILE_NOW=""
@@ -2543,10 +2570,12 @@ update_card_profiles() {
 update_card_rates() {
   local key="${VAL[device]}" k i idx="" dev file line rates="" in_playback=0 re
   [ "$key" != "$CARD_RATES_OF" ] || return 0
-  CARD_RATES_OF="$key" CARD_RATES=""
+  CARD_RATES_OF="$key" CARD_RATES="" CARD_USB_SPEED=""
   [ "$key" != skip ] || return 0
   while IFS=$'\t' read -r k i _; do [ "$k" != "$key" ] || idx="$i"; done < <(list_devices)
   [ -n "$idx" ] || return 0
+  file="/sys/class/sound/card$idx/device/../speed"
+  [ ! -r "$file" ] || read -r CARD_USB_SPEED <"$file" || true
   dev="${key##*,}"
   file="/proc/asound/card$idx/stream$dev"
   if [ -r "$file" ]; then

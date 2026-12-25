@@ -74,7 +74,7 @@ class Launcher:
         self.script("osu!", "env | grep ^ALSAFORCE_; echo OSU RAN")
         # The launcher puts its own programs first in PATH.
         with open(LAUNCHER) as f:
-            text = f.read()
+            text = f.read().replace("/sys/class/sound/", f"{self.home}/sound/")
         prog = self.home + "/osu-perf"
         with open(prog, "w") as f:
             f.write(text.replace('export PATH="', f'export PATH="{self.home}/bin:', 1))
@@ -291,8 +291,9 @@ def summary_names_the_mesa_fixes_which_are_off():
 def summary_has_the_buffer_of_the_card():
     for picks, text, color in (
         ({}, "as set in osu", "default"),
-        ({"soundcard": "Fake 0"}, "Fake,0 · 20 ms buffer", "default"),
-        ({"soundcard": "Fake 0", "period": "128"}, "Fake,0 · 5.80 ms buffer", BLUE),
+        ({"soundcard": "Fake 0"}, "Fake,0 · 5.80 ms buffer", "default"),
+        ({"soundcard": "Fake 0", "period": "64"}, "Fake,0 · 2.90 ms buffer", BLUE),
+        ({"soundcard": "Fake 0", "period": "unset"}, "Fake,0 · 20 ms buffer", "default"),
     ):
         m = Launcher(picks=picks)
         m.go("Sound")
@@ -348,7 +349,7 @@ def card_profiles_are_named_by_their_outputs():
         assert f"› ◉ {short}" in m.line() and "now: Headphones" in m.text(), m.line()
         assert ("Its whole name: " + full in m.text()) == (full != short), full
         m.press("esc", "esc")
-        assert f"Fake,0 · {short} · 20 ms buffer" in m.line(), m.line()
+        assert f"Fake,0 · {short} · 5.80 ms buffer" in m.line(), m.line()
         m.open("Sound", "Card profile")
         m.press("right")
 
@@ -564,9 +565,14 @@ def sound_with_a_device():
     assert re.search(r"○ 192000 Hz +⚠ not supported", m.text())
     m.press("esc")
     m.go("Buffer")
+    assert re.search(r"Buffer +5.80 ms \(2 periods\)$", m.line()), m.line()
+    m.go("Period size", "up")
+    assert re.search(r"Period size +2.90 ms \(128 frames\)$", m.line()), m.line()
+    m.press("right", "right")
+    assert "10 ms · osu default" in m.line(), m.line()
+    m.go("Buffer")
     assert "20 ms · osu default" in m.line()
     m.go("Period size", "up")
-    assert "10 ms · osu default" in m.line()
     m.press("left")
     assert "5.80 ms (256 frames) ●" in m.line()
     m.press("enter")
@@ -577,6 +583,45 @@ def sound_with_a_device():
     m.press("enter")
     m.go("Buffer")
     assert "5.80 ms (2 periods)" in m.line()
+
+
+def usb_1_speed_warns():
+    for speed, warns in (("12", True), ("480", False), (None, False)):
+        class Usb(Launcher):
+            def start(self):
+                os.makedirs(self.home + "/sound/card8/device")
+                if speed:
+                    with open(self.home + "/sound/card8/speed", "w") as f:
+                        f.write(speed + "\n")
+                super().start()
+
+        m = Usb(picks={"soundcard": "DX1 0"})
+        m.open("Sound", "ALSA device")
+        assert "DX1,0" in m.line() and ("at USB 1 speed" in m.text()) == warns, (speed, m.text())
+        assert "too short" not in m.text(), "the default period is long enough"
+        m.go("Period size")
+        m.press("left", "left")
+        assert "(32 frames)" in m.line(), m.line()
+        assert ("at least 45 frames" in m.text()) == warns, (speed, m.text())
+
+
+def period_of_a_picked_card():
+    for picks, env in (
+        ({}, "ALSAFORCE_PERIOD=128 ALSAFORCE_BUFFER=256"),
+        # About as long at a higher rate.
+        ({"rate": "48000"}, "ALSAFORCE_PERIOD=128 ALSAFORCE_BUFFER=256"),
+        ({"rate": "96000"}, "ALSAFORCE_PERIOD=256 ALSAFORCE_BUFFER=512"),
+        ({"period": "64"}, "ALSAFORCE_PERIOD=64 ALSAFORCE_BUFFER=128"),
+        # The osu default stays when somebody picked it.
+        ({"period": "unset"}, ""),
+        ({"soundcard": "skip"}, ""),
+    ):
+        m = Launcher(osu="path", picks={"soundcard": "Fake 0", **picks})
+        m.launch()
+        m.wait(lambda: "OSU RAN" in m.text())
+        for x in env.split() or ():
+            assert re.search(rf"{x}\b", m.text()), (picks, x, m.text())
+        assert env or not re.search("ALSAFORCE_(PERIOD|BUFFER)", m.text()), (picks, m.text())
 
 
 def sample_rate_of_the_card():
@@ -647,7 +692,7 @@ def notes_of_the_profiles():
     folder = os.path.dirname(os.path.dirname(m.picks))
     for name, picks in (
         ("empty", {}),
-        ("giga", {"soundcard": "Fake 0", "period": "128", "click-delay": "2", "update-rate": "2000", "gamemode": "1"}),
+        ("giga", {"soundcard": "Fake 0", "period": "64", "click-delay": "2", "update-rate": "2000", "gamemode": "1"}),
         ("release", {"osu": "release", "click-delay": "5", "display-protocol": "x11", "volume": "loud"}),
     ):
         os.makedirs(f"{folder}/{name}")
@@ -658,7 +703,7 @@ def notes_of_the_profiles():
     m.press("enter")
     column = m.line().index("patched Mesa")
     for name, note in (
-        ("◉ default", "patched Mesa"), ("○ empty", ""), ("○ giga", "Fake,0 · 5.80 ms buffer · 2000 Hz updates · 2 ms key delay · gamemode"),
+        ("◉ default", "patched Mesa"), ("○ empty", ""), ("○ giga", "Fake,0 · 2.90 ms buffer · 2000 Hz updates · 2 ms key delay · gamemode"),
         ("○ release", "lazer-tracking · X11"),
     ):  # fmt: skip
         m.go(name, "up" if name == "◉ default" else "down")
@@ -755,7 +800,7 @@ TESTS = [
     sources, undo, key_delay_warns, late_cursor,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
-    left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,
+    left_and_right, sound_needs_a_device, sound_with_a_device, usb_1_speed_warns, period_of_a_picked_card, sample_rate_of_the_card,
     profiles, notes_of_the_profiles, notes_leave_out_what_all_profiles_have,
     rename_a_profile, what_is_left_to_build,
 ]  # fmt: skip

@@ -643,7 +643,7 @@ for card in /sys/class/sound/card[0-9]*; do
   count=$((count + 1))
 done
 if [ -n "$slow" ]; then
-  report warn "USB audio" "$(plural "$count" "sound card, at full speed" "sound cards, $slow_count at full speed")"$'\n'"${lines%$'\n'}" "plug ${slow%, } into another port, without the hub or dock (it should show 480 Mbit/s)"
+  report warn "USB audio" "$(plural "$count" "sound card, at full speed" "sound cards, $slow_count at full speed")"$'\n'"${lines%$'\n'}" "plug ${slow%, } into another port, without the hub or dock (it should show 480 Mbit/s). If it stays at 12, the card itself supports only USB 1 speed"
 elif [ -n "$lines" ]; then
   report ok "USB audio" "$(plural "$count" "sound card, at high speed" "sound cards, all at high speed")"$'\n'"${lines%$'\n'}"
 fi
@@ -911,7 +911,7 @@ for fd in "/proc/$pid"/fd/*; do
   done
   if [ "$usb_speed" = 12 ] || [ "$usb_speed" = 1.5 ]; then
     report warn Audio "$detail"$'\n'"${differs:+${differs%; }$'\n'}at 12 Mbit/s the card gets audio in 1 ms packets instead of 125 µs ones, which adds up to about a millisecond (estimated)" \
-      "plug it into another port, without the hub or dock (lsusb -t should show it at 480M)"
+      "plug it into another port, without the hub or dock (lsusb -t should show it at 480M). If it stays at 12M, the card itself supports only USB 1 speed"
   elif [ -z "$differs" ]; then
     report ok Audio "$detail"
   else
