@@ -24,8 +24,8 @@
   wireplumber, # wpctl
   xdg-terminal-exec,
   alsaforce,
-  # The flake that builds osu, and has the bpftrace for the doctor. By default the one this package
-  # comes from.
+  # The flake that builds osu, and has the bpftrace and the live view for the doctor. By default
+  # the one this package comes from.
   flake,
   # The glibc and the gcc that this flake builds osu with, if they are known.
   lockedVersions ? null,
@@ -41,11 +41,10 @@ let
       gnugrep
       gnused
       gzip
-      pipewire
     ];
     text = ''
       # Shows only the frames of the patched osu, which is built for x86_64.
-      LIVE=${lib.optionalString stdenv.hostPlatform.isx86_64 (lib.getExe live)}
+      HAS_LIVE=${lib.optionalString stdenv.hostPlatform.isx86_64 "1"}
       SELF_FLAKE=${lib.escapeShellArg flake}
       WATCH_BT=${./watch.bt}
       WATCH_AMDGPU_BT=${./watch-amdgpu.bt}

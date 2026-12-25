@@ -28,11 +28,14 @@ It cannot explain every stutter: some stay "unknown", and then the kernel traces
 | `osu-perf doctor --live` | shows the latency, the late frames, and their causes while you play |
 | `osu-perf doctor --watch-sound` | traces the sound card to find why the sound cut out (needs root) |
 
-Without an installation, put the arguments after `--`:
+Without an installation, this runs the doctor alone, which downloads much less than the launcher. Put arguments such as `--live` after `--`:
 
 ```console
-nix run github:rszyma/osu-perf-launcher -- doctor
+nix run github:rszyma/osu-perf-launcher#doctor
+nix run github:rszyma/osu-perf-launcher#doctor -- --live
 ```
+
+The first `--live` compiles the live view, which takes a bigger download.
 
 ![The doctor, with its checks of the system and of osu!](../images/doctor.png)
 

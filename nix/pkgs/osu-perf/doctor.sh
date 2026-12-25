@@ -9,7 +9,7 @@
 # With --json it prints the same checks as one line, a JSON array of
 # {"section", "status": "ok"|"info"|"warn"|"tip", "name", "detail", "hint"}.
 #
-# With --live it runs the live panel ($LIVE), which gets ARGS, and this script's path in
+# With --live it builds and runs the live panel, which gets ARGS, and this script's path in
 # $OSU_PERF_DOCTOR.
 #
 # With --watch it traces the compositor's page flips with bpftrace (as root) until Ctrl-C:
@@ -38,15 +38,26 @@ fetch_bpftrace() {
   }
 }
 
+# Prints the path of the live panel. It is compiled on its first use, so that the other checks do not
+# need the Rust compiler.
+build_live() {
+  echo "getting the live view: the first time, this downloads the Rust compiler and takes some minutes" >&2
+  nix build --no-link --print-out-paths "$SELF_FLAKE#live^out" || {
+    echo "osu-perf-doctor: cannot build the live view" >&2
+    return 1
+  }
+}
+
 pid="" json=0
 case "${1:-}" in
   --live)
     shift
-    if [ -z "$LIVE" ]; then
+    if [ -z "$HAS_LIVE" ]; then
       echo "osu-perf-doctor: no live view here, as the patched osu! is only built for x86_64" >&2
       exit 1
     fi
-    exec env OSU_PERF_DOCTOR="$0" "$LIVE" "$@"
+    live="$(build_live)" || exit 1
+    exec env OSU_PERF_DOCTOR="$0" "$live/bin/osu-perf-live" "$@"
     ;;
   --watch)
     args=("$@")
@@ -585,7 +596,8 @@ else
   report info Session "not Wayland: frame pacing works only on Wayland"
 fi
 
-if pw-dump >/dev/null 2>&1; then
+# Looks for the socket, as pw-dump would bring all of PipeWire and ffmpeg (640 MiB).
+if [ -S "${PIPEWIRE_RUNTIME_DIR:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}}/pipewire-0" ]; then
   report ok PipeWire "runs: the launcher can take a card from it while osu plays"
 else
   report info PipeWire "not running: the launcher only checks that the card is free"
@@ -689,11 +701,11 @@ fi
 # What this cannot see, with hints for checking it by hand.
 not_checked() {
   section "Not checked here"
-  [ -z "$LIVE" ] || report tip Compositor "whether osu is shown directly (direct scanout), without the compositor drawing it first" \
+  [ -z "$HAS_LIVE" ] || report tip Compositor "whether osu is shown directly (direct scanout), without the compositor drawing it first" \
     "\`osu-perf doctor --live\` counts it for each frame on niri"
   report tip "Keyboard, keypad, mouse" "their own settings: polling rate, and the actuation point of analog keys" \
     "set them in the device's own app; a shallow actuation point sends the press before the key bottoms out"
-  [ -z "$LIVE" ] || report tip "Hit sounds" "if the sound files of the skin or map start with silence, each click sounds late" \
+  [ -z "$HAS_LIVE" ] || report tip "Hit sounds" "if the sound files of the skin or map start with silence, each click sounds late" \
     "\`osu-perf doctor --live\` checks the files which osu plays (with Frame log on)"
   report tip "After the sound card" "wired headphones add nothing; speakers with built-in processing a few ms; Bluetooth tens of ms"
   report tip Display "response time and overdrive" "set them in the monitor's menu"
