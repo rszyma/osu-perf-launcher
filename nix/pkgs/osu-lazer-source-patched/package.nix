@@ -36,7 +36,7 @@
   osuFrameworkSrc,
   nativeWayland ? true,
   # The osu release which osuSrc is based on.
-  osuVersion ? "2026.1215.0",
+  osuVersion ? "2026.1223.1",
 }:
 
 let
@@ -89,7 +89,7 @@ buildDotnetModule (finalAttrs: {
 
   inherit dotnet-sdk;
 
-  # Like the release: self-contained, with the .NET runtime version of osu 2026.1215.0.
+  # Like the release: self-contained, with the .NET runtime version of osu 2026.1223.1.
   selfContainedBuild = true;
   dotnetFlags = [
     "-p:RuntimeFrameworkVersion=10.0.16"

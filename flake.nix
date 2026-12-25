@@ -6,10 +6,10 @@
     alsaforce.url = "github:rszyma/alsaforce";
     alsaforce.inputs.nixpkgs.follows = "nixpkgs";
 
-    osu-with-patches.url = "github:rszyma/osu/llm-perf-patches";
+    osu-with-patches.url = "github:rszyma/osu/perf-patches";
     osu-with-patches.flake = false;
 
-    osu-framework-with-patches.url = "github:rszyma/osu-framework/llm-perf-patches";
+    osu-framework-with-patches.url = "github:rszyma/osu-framework/perf-patches";
     osu-framework-with-patches.flake = false;
 
     lazer-tracking.url = "github:rszyma/lazer-tracking";

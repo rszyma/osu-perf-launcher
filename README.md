@@ -97,6 +97,6 @@ The live view shows the latency while you play, and why a frame was late:
 | [Low frame rate](docs/low-frame-rate.md) | how 45 fps can have low latency, why an integrated GPU is enough, the tested hardware |
 | [Stutter, delay and sound problems](docs/stutter.md) | the doctor, the live view, and what causes stutter |
 
-Thanks to [n0x86](https://github.com/xxrgo), whose [lazer fork](https://github.com/xxrgo/lazer-input-and-audio) gave us the ideas for two patches that we are testing: drawing the cursor at its newest position, and judging a tap with the current song time.
+Thanks to [n0x86](https://github.com/xxrgo), whose [lazer fork](https://github.com/xxrgo/lazer-input-and-audio) gave us the ideas for two patches: drawing the cursor at its newest position, and judging a tap with the current song time.
 
 This project is not affiliated with osu! or ppy.

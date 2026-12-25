@@ -27,17 +27,19 @@ This is not meant to compete with the official osu!. It shows that there is stil
 
 | Change | What it does | What you get | On by default |
 |---|---|---|---|
-| [**Frame pacing**](https://github.com/rszyma/osu-framework/commit/cf45ffca1) | draws one frame per refresh, timed to finish just before the compositor needs it | about the input lag of 1000 fps at only 180 fps, [or even 45](low-frame-rate.md), and an even cursor | yes |
-| [**Fewer garbage collections**](https://github.com/rszyma/osu-framework/commit/41402239e) (one of more than 10 patches) | makes less garbage in memory, and lets .NET collect it less often. Each [collection](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/fundamentals) freezes the game for about 4.5 ms | a freeze about every 30 minutes, not every 15 seconds | yes |
-| [**Short scheduler slice**](https://github.com/rszyma/osu-framework/commit/2caa89f73) | asks the [Linux scheduler](https://docs.kernel.org/scheduler/sched-eevdf.html) to run the threads of osu! sooner when other programs keep the CPU busy | up to 2 ms less delay under load | yes |
-| [**Instant key presses**](https://github.com/rszyma/osu-framework/commit/0fb765ff0) | a key or button press starts a game update at once, and does not wait for the next one | hits judged 0.5 ms sooner | yes |
-| [**Instant hit sounds**](https://github.com/rszyma/osu-framework/commit/a2567e8ba) | the audio thread wakes up for each hit sound, not at a fixed interval | hit sounds 0.5 ms sooner | yes |
-| [**Instant drawing**](https://github.com/rszyma/osu-framework/commit/2bd2c8dd1) | each game update is drawn at once. Only without frame pacing | 0.5 ms less input lag | yes |
-| [**Event-driven input**](https://github.com/rszyma/osu-framework/commit/0f57b2503) | reads the mouse and the keyboard when something arrives, not once per millisecond | 0.45 ms less input lag | yes |
-| [**Fresh input**](https://github.com/rszyma/osu-framework/commit/af31f3171) | runs a game update right before each frame is drawn | the cursor is 0.4 ms newer | yes |
-| [**Update rate above 1000 Hz**](https://github.com/rszyma/osu-framework/commit/213a51ab3) | raises the limit of osu! for game updates | the cursor is about 0.25 ms newer at 2000 Hz, less with Fresh input | no |
-| [**Merged mouse movements**](https://github.com/rszyma/osu-framework/commit/51e2de07f) | handles all mouse reports of one update together | 0.1 ms less CPU work per update with a 4000 Hz mouse | yes |
-| [**Mouse before keys**](https://github.com/rszyma/osu-framework/commit/396969bdd) | moves the cursor first, and then handles the key press | a tap counts where the cursor is now, not where it was one update ago. This is closer to osu!stable | yes |
+| [**Frame pacing**](https://github.com/rszyma/osu-framework/commit/3d29e2420) | draws one frame per refresh, timed to finish just before the compositor needs it | about the input lag of 1000 fps at only 180 fps, [or even 45](low-frame-rate.md), and an even cursor | yes |
+| [**Fewer garbage collections**](https://github.com/rszyma/osu-framework/commit/b4074252f) (one of more than 10 patches) | makes less garbage in memory, and lets .NET collect it less often. Each [collection](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/fundamentals) freezes the game for about 4.5 ms | a freeze about every 30 minutes, not every 15 seconds | yes |
+| [**Short scheduler slice**](https://github.com/rszyma/osu-framework/commit/752ac0e38) | asks the [Linux scheduler](https://docs.kernel.org/scheduler/sched-eevdf.html) to run the threads of osu! sooner when other programs keep the CPU busy | up to 2 ms less delay under load | yes |
+| [**Instant key presses**](https://github.com/rszyma/osu-framework/commit/e86963427) | a key or button press starts a game update at once, and does not wait for the next one | hits judged 0.5 ms sooner | yes |
+| [**Instant hit sounds**](https://github.com/rszyma/osu-framework/commit/f488124dc) | the audio thread wakes up for each hit sound, not at a fixed interval | hit sounds 0.5 ms sooner | yes |
+| [**Instant drawing**](https://github.com/rszyma/osu-framework/commit/c7ba4f945) | each game update is drawn at once. Only without frame pacing | 0.5 ms less input lag | yes |
+| [**Late cursor**](https://github.com/rszyma/osu/commit/dbee1f5ea3) | reads the mouse again right before the cursor is drawn | the cursor is about 0.5 ms newer, less with Fresh input | no, "Late cursor" in the launcher |
+| [**Event-driven input**](https://github.com/rszyma/osu-framework/commit/d52dc4e4a) | reads the mouse and the keyboard when something arrives, not once per millisecond | 0.45 ms less input lag | yes |
+| [**Fresh input**](https://github.com/rszyma/osu-framework/commit/03a374180) | runs a game update right before each frame is drawn | the cursor is 0.4 ms newer | yes |
+| [**Update rate above 1000 Hz**](https://github.com/rszyma/osu-framework/commit/8d8c000f0) | raises the limit of osu! for game updates | the cursor is about 0.25 ms newer at 2000 Hz, less with Fresh input | no |
+| [**Merged mouse movements**](https://github.com/rszyma/osu-framework/commit/7d8016040) | handles all mouse reports of one update together | 0.1 ms less CPU work per update with a 4000 Hz mouse | yes |
+| [**Mouse before keys**](https://github.com/rszyma/osu-framework/commit/6aa8cf759) | moves the cursor first, and then handles the key press | a tap counts where the cursor is now, not where it was one update ago. This is closer to osu!stable | yes |
+| [**Current song time**](https://github.com/rszyma/osu/commit/ad31b7ebf2) | moves the song time forward first, and then judges the key press | a tap is no longer judged up to 1 ms too early. This is closer to osu!stable | yes |
 
 Frame pacing needs Wayland and the OpenGL renderer, which is the default of osu! on Linux. [Why not Vulkan?](low-frame-rate.md#why-opengl-and-not-vulkan)
 It is most exact with the patched compositor (niri). In other compositors, osu! has to learn from late frames when a frame has to be ready.
@@ -89,6 +91,6 @@ The maintainer of niri gave [this and other reasons](https://github.com/niri-wm/
 
 ## The code of all patches
 
-- [osu! with the patches](https://github.com/rszyma/osu/tree/llm-perf-patches)
-- [osu-framework with the patches](https://github.com/rszyma/osu-framework/tree/llm-perf-patches), which has most of the changes: input, sound, memory and frame pacing
+- [osu! with the patches](https://github.com/rszyma/osu/tree/perf-patches)
+- [osu-framework with the patches](https://github.com/rszyma/osu-framework/tree/perf-patches), which has most of the changes: input, sound, memory and frame pacing
 - [niri with the patches](https://github.com/rszyma/niri/tree/max-render-time%2Badaptive), which composites late and reports its deadline

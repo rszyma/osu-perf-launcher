@@ -423,7 +423,7 @@ no_gamemode() {
 src_input() { if [ "$1" = osu_src ]; then echo osu-with-patches; else echo osu-framework-with-patches; fi; }
 
 # The label of the GitHub sources, as flake refs: the branch, e.g.
-# github:rszyma/osu/llm-perf-patches, or for the locked commit its short rev,
+# github:rszyma/osu/perf-patches, or for the locked commit its short rev,
 # e.g. github:rszyma/osu/1a2b3c4 (nix itself needs the full rev).
 declare -A LOCKED_REV=()
 src_label() {
@@ -2134,7 +2134,7 @@ reads_framework_settings() {
 }
 
 # The unlocked ref of a flake input of the launcher's flake, e.g.
-# github:rszyma/osu/llm-perf-patches: where its latest version comes from.
+# github:rszyma/osu/perf-patches: where its latest version comes from.
 # Fails if it is unknown. Reads its flake.lock, without nix.
 # shellcheck disable=SC2016 # jq expands them
 ORIGINAL_FILTER='.locks.nodes[.locks.nodes[.locks.root].inputs[$n]].original

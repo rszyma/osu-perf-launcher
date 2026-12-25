@@ -635,6 +635,11 @@
     "hash": "sha256-d3q65zUkyaa05TOx0UcXX4BieSMwrLxExBZLCTzLedA="
   },
   {
+    "pname": "ppy.osu.Game.Resources",
+    "version": "2026.1222.0",
+    "hash": "sha256-kjubKhanMHOmgxyORsazZo6Apm8/5nqJdR26fKuZf54="
+  },
+  {
     "pname": "ppy.osuTK.NS20",
     "version": "1.0.211",
     "hash": "sha256-Xu4uiYs1pqIXcBWeTBIc8OIqbLmH6MvaY6Dim4ZNikg="

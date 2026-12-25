@@ -33,7 +33,7 @@ BLUE = "87d7ff"
 
 ONE_DOWNLOAD = "this path will be fetched (271.7 MiB download, 900.0 MiB unpacked):\n  /nix/store/x-osu"
 BUILDS = "these %d derivations will be built:\n"
-OSU_BUILD = "  /nix/store/x-osu-lazer-2026.1215.0-source.drv\n"
+OSU_BUILD = "  /nix/store/x-osu-lazer-2026.1223.1-source.drv\n"
 SMALL_BUILD = "  /nix/store/x-wrapper.drv\n"
 TWO_DOWNLOADS = "these 2 paths will be fetched (1.4 GiB download, 3.0 GiB unpacked):\n  /nix/store/x-a\n  /nix/store/x-b"
 # The pause makes a reader which stops at the first card fail with "Broken pipe".
