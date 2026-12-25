@@ -6,7 +6,7 @@ This page has all steps, from installing Nix to playing.
 
 ## Requirements
 
-- Linux on a 64-bit Intel or AMD processor
+- Linux on a 64-bit Intel or AMD processor. On ARM, such as a Raspberry Pi, only the [doctor](stutter.md) works
 - a Wayland desktop, if you want [frame pacing](low-frame-rate.md) (low latency at a low frame rate, only in the patched osu!)
 
 You do not need a gaming PC or a fast display.

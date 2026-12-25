@@ -579,6 +579,8 @@ if [ -n "${WAYLAND_DISPLAY:-}" ] && [ "${sdl_driver%%,*}" != x11 ]; then
   report ok Session "Wayland: frame pacing can work"
 elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
   report warn Session "Wayland, but $sdl_var asks for X11: frame pacing works only on Wayland" "unset $sdl_var for osu"
+elif [ -n "${SSH_CONNECTION:-}" ]; then
+  report info Session "not known over SSH: run this in a terminal on the desktop to check it"
 else
   report info Session "not Wayland: frame pacing works only on Wayland"
 fi
@@ -620,13 +622,26 @@ usb_where() {
   fi
 }
 
-# Keyboards, mice and keypads: devices with an input device (not RGB or Bluetooth chips).
+# has_bits FILE MASK: whether the lowest 64 bits in a capabilities file of an input device have MASK.
+has_bits() {
+  local word
+  word="$(read_file "$1")"
+  word="${word##* }"
+  [[ $word =~ ^[0-9a-f]+$ ]] && (((16#$word & $2) == $2))
+}
+# Whether the input device types letters (Z) or moves a pointer (X and Y). Headphone adapters and
+# headsets have one too, for their volume buttons.
+is_played_with() {
+  has_bits "$1/capabilities/key" $((1 << 44)) || has_bits "$1/capabilities/rel" 3 || has_bits "$1/capabilities/abs" 3
+}
+
+# Keyboards, mice and keypads.
 lines="" slow="" count=0 slow_count=0
 for dev in /sys/bus/usb/devices/[0-9]*-*; do
   [[ ${dev##*/} != *:* ]] || continue
   has_input=0
   for input in "$dev/${dev##*/}":*/*/input/input*; do
-    [ ! -e "$input" ] || { has_input=1; break; }
+    ! is_played_with "$input" || { has_input=1; break; }
   done
   [ "$has_input" = 1 ] || continue
   usb_describe "$dev"
@@ -674,11 +689,11 @@ fi
 # What this cannot see, with hints for checking it by hand.
 not_checked() {
   section "Not checked here"
-  report tip Compositor "whether osu is shown directly (direct scanout), without the compositor drawing it first" \
+  [ -z "$LIVE" ] || report tip Compositor "whether osu is shown directly (direct scanout), without the compositor drawing it first" \
     "\`osu-perf doctor --live\` counts it for each frame on niri"
   report tip "Keyboard, keypad, mouse" "their own settings: polling rate, and the actuation point of analog keys" \
     "set them in the device's own app; a shallow actuation point sends the press before the key bottoms out"
-  report tip "Hit sounds" "if the sound files of the skin or map start with silence, each click sounds late" \
+  [ -z "$LIVE" ] || report tip "Hit sounds" "if the sound files of the skin or map start with silence, each click sounds late" \
     "\`osu-perf doctor --live\` checks the files which osu plays (with Frame log on)"
   report tip "After the sound card" "wired headphones add nothing; speakers with built-in processing a few ms; Bluetooth tens of ms"
   report tip Display "response time and overdrive" "set them in the monitor's menu"
