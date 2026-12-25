@@ -29,6 +29,77 @@ This project does not want to compete with the official osu!.
 The patched build is an experiment, and it does not submit scores.
 The launcher can also run the official release or your installed osu!.
 
+## What we change
+
+When you move the mouse or press a key, it takes a moment until you see or hear the result.
+That moment is the **latency**. It is measured in milliseconds (ms): 1000 ms are one second.
+On a 60 Hz display, a new picture comes every 16.7 ms, and on a 180 Hz display every 5.6 ms.
+
+We make the waiting shorter in each step, and we remove causes of **stutter**, which is when a picture comes too late:
+
+| Step | Normally | With our changes | You notice | Do scores and pp count? |
+|---|---|---|---|---|
+| **The desktop shows the picture** | a finished picture waits for the next refresh | the picture is picked up at the last moment, so it is newer | the cursor follows your hand more closely: about 15 ms at 60 Hz, 4 ms at 180 Hz | **yes** |
+| **You hear the hit sound** | the sound goes through the sound system of the desktop, and waits in line there | osu! plays directly on the sound card, with a short line | hit sounds up to about 15 ms sooner | **yes** |
+| **The graphics driver handles the picture** | it does extra work, which can make a picture late | it skips that work | less stutter, on some AMD graphics | **yes** |
+| **osu! draws the picture** | very many pictures, most of which nobody sees | one picture for each refresh, just in time | an even cursor, and a cooler and quieter computer | no |
+| **osu! cleans up its memory** | the game stops for about 4.5 ms, up to a few times per minute | about once in 30 minutes | less stutter | no |
+| **osu! reads the mouse and the keys** | it looks for them at fixed times | it reacts at once | hits and hit sounds about 1 ms sooner: you probably cannot feel it | no |
+
+The changes with "no" are in our patched osu!, which does not submit scores.
+The others also work with the official osu!, so you can use them and still get pp.
+
+### What to pick
+
+| You want | Do this |
+|---|---|
+| **scores and pp** | start the launcher with [`#tty`](#run-it-with-its-own-compositor), and pick the official osu! in the menu |
+| **the lowest latency** | start it with `#tty`, and keep the patched osu! |
+| **faster hit sounds** | pick your sound card in the menu, under Sound. Other programs have no sound on that card while you play |
+| **to find out why osu! stutters** | run [`osu-perf doctor`](#find-a-problem) |
+
+The launcher builds all the patched parts for you.
+
+<details>
+<summary><b>All changes, with the technical details</b></summary>
+
+In each table, the largest effect comes first.
+
+#### With every osu!, also the official one: scores and pp count
+
+| Change | What it gives | Needs | On by default |
+|---|---|---|---|
+| Composite just before the refresh | frames on screen about 15 ms sooner at 60 Hz, 4 ms at 180 Hz | patched niri | with `#tty` |
+| Play directly on the sound card, with a small buffer | hit sounds up to about 15 ms sooner | no patch | no, pick a card |
+| Keep spare buffers longer | fewer late frames in fullscreen | patched Mesa | with "Patched Mesa" |
+| Fix direct scanout | niri shows fullscreen osu! without an extra copy of each frame | patched Mesa | with "Patched Mesa" |
+
+#### Only with the patched osu!: no scores and no pp
+
+| Change | What it gives | On by default |
+|---|---|---|
+| Frame pacing | steady cursor movement; 2.3 ms sooner at 180 fps on 180 Hz, about the same as at 1000 fps | yes |
+| Less garbage, and a larger budget for it | pauses of about 4.5 ms become rare: from every 15 s to about every 30 min | yes |
+| Ask for a short scheduler slice | up to 2 ms less delay when the CPU is busy | yes |
+| Start an update at each key or button press | hits judged 0.5 ms sooner | yes |
+| Start the hit sound at once | hit sounds 0.5 ms sooner | yes |
+| Draw each update at once | 0.5 ms sooner, only without frame pacing | yes |
+| Handle input when it arrives | all input 0.45 ms sooner | yes |
+| Update just before each drawn frame ("Fresh input") | cursor 0.4 ms newer | yes |
+| Update rate above 1000 Hz | cursor about 0.25 ms newer at 2000 Hz, less with "Fresh input" | no |
+| Merge mouse movements in each update | 0.1 ms less work with a 4000 Hz mouse | yes |
+| Move the cursor before handling key presses | a tap uses the newest cursor position, closer to osu!stable | yes |
+
+Most numbers are averages that we estimated from the code, compared with the official osu! at 1000 updates per second.
+Only the 4 ms of niri at 180 Hz come from measurements.
+Do not add the numbers up: some apply only to the screen, and others only to hits or sound.
+
+"Key delay" in the menu is not in the tables, because it adds latency on purpose, to mimic osu!stable. It is off by default.
+
+</details>
+
+These numbers are mostly estimates, and your computer can give other results.
+
 ## Smooth and fast at a low frame rate
 
 Usually, low latency needs very many frames per second, most of which nobody sees.
