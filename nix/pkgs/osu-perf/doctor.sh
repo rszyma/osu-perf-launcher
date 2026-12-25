@@ -502,6 +502,21 @@ done
 report info "Priority limits" "osu's own threads may use $rtprio and $nicelimit; rtkit $rtkit.
 osu-framework asks for neither, so these matter only to tools which do it for osu"
 
+# Tools which tint the screen in the evening. Reported to stop direct scanout on some systems. niri
+# tints in the display hardware, which should not stop it. Nix wraps some as .NAME-wrapped, and
+# comm has at most 15 characters.
+for comm in /proc/[0-9]*/comm; do
+  tint="$(read_file "$comm")"
+  case "$tint" in
+    gammastep | redshift | wlsunset | hyprsunset | sunsetr) ;;
+    .gammastep-wrap* | .redshift-wrapp*) tint="${tint#.}" tint="${tint%%-*}" ;;
+    *) continue ;;
+  esac
+  report info "Night light" "$tint runs. On some systems, it stops direct scanout, so the compositor draws each frame of osu again" \
+    "if \`osu-perf doctor --live\` shows no direct scanout, stop $tint while you play"
+  break
+done
+
 # The scheduling policy of niri's main thread, which starts each frame and handles the input.
 # With more than one niri, the one of this terminal: its socket is niri.DISPLAY.PID.sock.
 own="${NIRI_SOCKET:-}"
