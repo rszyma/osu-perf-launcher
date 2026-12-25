@@ -115,19 +115,31 @@ notify() {
 
 # One line per playback device, tab-separated:
 # "<card id>,<device>  <card number>  <BASS device name>".
-# BASS names a device "<card name>: <pcm name>", the bracketed parts of:
-#   card 3: DX1 [DX1], device 0: USB Audio [USB Audio]
-# Read it to the end: where SIGPIPE is ignored, as in systemd services, stopping earlier gives errors.
+# BASS names a device "<card name>: <pcm name>". They come from these lines:
+#   /proc/asound/cards:  3 [DX1            ]: USB-Audio - DX1
+#   /proc/asound/pcm:   03-00: USB Audio : USB Audio : playback 1
 list_devices() {
-  local line re='^card ([0-9]+): ([^ ]+) \[([^]]*)\], device ([0-9]+): .* \[([^]]*)\]$'
-  aplay -l 2>/dev/null | while IFS= read -r line; do
-    [[ $line =~ $re ]] || continue
-    printf '%s,%s\t%s\t%s: %s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}" \
-      "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[5]}"
-  done
+  local line card name ids=() names=()
+  local card_re='^ *([0-9]+) \[([^ ]+) *\]: (.*)$' pcm_re='^([0-9]+)-([0-9]+): (.*) : playback [0-9]+'
+  [ -r /proc/asound/cards ] && [ -r /proc/asound/pcm ] || return 0
+  while IFS= read -r line; do
+    [[ $line =~ $card_re ]] || continue
+    ids[BASH_REMATCH[1]]="${BASH_REMATCH[2]}"
+    names[BASH_REMATCH[1]]="${BASH_REMATCH[3]#* - }"
+  done </proc/asound/cards
+  while IFS= read -r line; do
+    [[ $line =~ $pcm_re ]] || continue
+    card=$((10#${BASH_REMATCH[1]})) name="${BASH_REMATCH[3]#* : }"
+    [ -n "${ids[card]:-}" ] || continue
+    printf '%s,%s\t%s\t%s: %s\n' "${ids[card]}" "$((10#${BASH_REMATCH[2]}))" "$card" "${names[card]}" "$name"
+  done </proc/asound/pcm
 }
 
-# Filled once: key -> BASS name, and the keys in the order of aplay -l.
+# The launcher does not bring these tools of PipeWire, as they are big. Most desktops have them.
+HAS_PROFILE_TOOLS=""
+if command -v pw-dump >/dev/null && command -v wpctl >/dev/null; then HAS_PROFILE_TOOLS=1; fi
+
+# Filled once: key -> BASS name, and the keys in the order of the cards.
 declare -A DEVICE_NAME=()
 DEVICE_KEYS=()
 while IFS=$'\t' read -r key _ name; do
@@ -367,7 +379,8 @@ visible() {
     osu_src | fw_src) [ "${VAL[osu]}" = source ] ;;
     mesa) [ "${ video; }" != x11 ] ;;
     mesa_trim | mesa_scanout) [ "${ video; }" != x11 ] && [ "${VAL[mesa]}" != off ] ;;
-    volume | cardprofile) [ "${VAL[device]}" != skip ] ;;
+    volume) [ "${VAL[device]}" != skip ] ;;
+    cardprofile) [ "${VAL[device]}" != skip ] && [ -n "$HAS_PROFILE_TOOLS" ] ;;
     # Their variables also work without a device: alsaforce uses them for the one which osu opens.
     rate | period) [ "${VAL[device]}" != skip ] || lock "$1" >/dev/null ;;
     periods) visible period && is_number "${VAL[period]}" ;;
@@ -388,7 +401,10 @@ unused_because() {
     mesa_trim | mesa_scanout)
       if [ "${ video; }" = x11 ]; then echo "only on Wayland"; else echo "only with a patched Mesa"; fi
       ;;
-    volume | cardprofile | rate | period) echo "only with an ALSA device picked" ;;
+    cardprofile)
+      if [ "${VAL[device]}" = skip ]; then echo "only with an ALSA device picked"; else echo "needs pw-dump and wpctl on your system"; fi
+      ;;
+    volume | rate | period) echo "only with an ALSA device picked" ;;
     periods)
       if ! visible period; then unused_because period; else echo "only with a period size set"; fi
       ;;
@@ -949,7 +965,7 @@ choices() {
 problems() {
   local key="${VAL[device]}" id path plays=0
   if [ "$key" != skip ] && [ -z "${DEVICE_NAME[$key]+x}" ]; then
-    echo "no playback device $key (see aplay -l); pick another one"
+    echo "no playback device $key; pick another one"
   fi
   if is_number "${VAL[rate]}"; then
     # 2 is unknown, for example while another program plays on the card.
@@ -2607,11 +2623,9 @@ update_card_rates() {
     [ -z "$rates" ] || CARD_RATES="list$rates"
     return 0
   fi
-  # RATE: 48000, or RATE: [8000 192000]
-  line="$(aplay -D "hw:$idx,$dev" --dump-hw-params -d 1 /dev/zero 2>&1 >/dev/null | grep -m 1 '^RATE:')" || return 0
-  line="${line#RATE: }" line="${line//[\[\]()]/}"
+  line="$("$CARD_TOOL" rates "$idx" "$dev" 2>/dev/null)" || return 0
   read -r -a rates <<<"$line"
-  if [ "${#rates[@]}" = 1 ]; then CARD_RATES="list ${rates[0]}"; else CARD_RATES="range ${rates[0]} ${rates[1]}"; fi
+  if [ "${rates[0]}" = "${rates[1]}" ]; then CARD_RATES="list ${rates[0]}"; else CARD_RATES="range ${rates[0]} ${rates[1]}"; fi
 }
 
 # Whether the picked device plays sample rate RATE: fails if it does not,
@@ -2651,7 +2665,7 @@ resolve_device() {
       earlier+=("$name")
     fi
   done < <(list_devices)
-  [ -n "$CARD_INDEX" ] || die "no playback device $KEY (see aplay -l)"
+  [ -n "$CARD_INDEX" ] || die "no playback device $KEY"
   for name in "${earlier[@]}"; do
     if [ "$name" = "$BASS_NAME" ]; then
       info "warning: an earlier device has the same name \"$BASS_NAME\"; osu plays on that one"
@@ -2683,87 +2697,78 @@ set_osu_device() {
   TMP=""
 }
 
-# --- taking the card from PipeWire ------------------------------------------
-# Same as pavucontrol -> Configuration -> Off: PipeWire closes the card and
-# desktop audio keeps going on the other cards. The old profile comes back on
-# exit. Without PipeWire, only the busy check runs.
-# PipeWire mutes the outputs of a card that it turns off (on laptops: Speaker
-# and Headphone), so the mixer state from before comes back once it lets go.
+# --- taking the card from the sound server ----------------------------------
+# $CARD_TOOL reserves the card over D-Bus: PipeWire (or PulseAudio) closes it, and desktop audio
+# keeps going on the other cards. It gets the card back when the tool ends. PipeWire leaves the
+# mixer of the card as it was. Where the card cannot be reserved, only the busy check runs.
 # The volume row then sets the card's volume, which the desktop's volume keys
 # do not reach while osu runs.
 
-PW_DEVICE="" PW_NAME="" PW_PROFILE="" MIXER_STATE=""
+HOLDER="" # the process which holds the card
 
-take_card() {
-  local dump="" off profile free=0 pcms want="" now
+# Turns on the picked profile. WirePlumber remembers it, so it also comes back after the game.
+set_card_profile() {
+  local name="${VAL[cardprofile]#name:}" dump device="" profile="" want="" now=""
   dump="$(pw-dump 2>/dev/null)" || dump=""
   if [ -n "$dump" ]; then
-    PW_DEVICE="$(jq -r --arg c "$CARD_INDEX" 'first(.[]
+    device="$(jq -r --arg c "$CARD_INDEX" 'first(.[]
       | select(.type == "PipeWire:Interface:Device"
         and (.info.props["alsa.card"] | tostring) == $c) | .id) // empty' <<<"$dump")"
   fi
-  if [ -n "$PW_DEVICE" ]; then
-    PW_NAME="$(jq -r --argjson d "$PW_DEVICE" 'first(.[] | select(.id == $d)
-      | .info.props["device.name"]) // empty' <<<"$dump")"
-    off="$(jq -r --argjson d "$PW_DEVICE" 'first(.[] | select(.id == $d)
-      | .info.params.EnumProfile[]? | select(.name == "off") | .index) // empty' <<<"$dump")"
-    profile="$(jq -r --argjson d "$PW_DEVICE" 'first(.[] | select(.id == $d)
-      | .info.params.Profile[0].index) // empty' <<<"$dump")"
-    if [[ ${VAL[cardprofile]} == name:* ]]; then
-      want="$(jq -r --argjson d "$PW_DEVICE" --arg n "${VAL[cardprofile]#name:}" 'first(.[] | select(.id == $d)
-        | .info.params.EnumProfile[]? | select(.name == $n) | .index) // empty' <<<"$dump")"
-      if [ -z "$want" ]; then
-        info "warning: $KEY has no profile \"${VAL[cardprofile]#name:}\"; it keeps the one it has"
-      elif [ "$want" != "$profile" ]; then
-        wpctl set-profile "$PW_DEVICE" "$want" || true
-        now=""
-        for _ in $(seq 20); do
-          now="$(pw-dump "$PW_DEVICE" 2>/dev/null | jq -r --argjson d "$PW_DEVICE" 'first(.[] | select(.id == $d)
-            | .info.params.Profile[0].index) // empty')" || now=""
-          [ "$now" != "$want" ] || break
-          sleep 0.1
-        done
-        if [ "$now" = "$want" ]; then
-          profile="$want"
-          # WirePlumber then picks the output, which sets its switches and volume.
-          sleep 0.3
-          info "profile of $KEY: ${ label cardprofile "${VAL[cardprofile]}"; }"
-        else
-          info "warning: could not turn on the profile \"${VAL[cardprofile]#name:}\" of $KEY"
-        fi
-      fi
-    fi
-    # Already off, or no off profile: nothing to restore.
-    if [ -n "$off" ] && [ -n "$profile" ] && [ "$profile" != "$off" ]; then
-      PW_PROFILE="$profile"
-      MIXER_STATE="$(mktemp)" || die "cannot save the mixer state of $KEY"
-      alsactl -f "$MIXER_STATE" store "$CARD_INDEX" 2>/dev/null || {
-        rm -f "$MIXER_STATE"
-        MIXER_STATE=""
-      }
-      wpctl set-profile "$PW_DEVICE" "$off"
-    fi
+  if [ -z "$device" ]; then
+    info "warning: PipeWire does not have $KEY, so its profile stays"
+    return 0
   fi
-
-  # PipeWire closes the device asynchronously.
-  pcms="/dev/snd/pcmC${CARD_INDEX}D${KEY#*,}p"
-  for _ in $(seq 30); do
-    if ! fuser -s "$pcms" 2>/dev/null; then
-      free=1
-      break
-    fi
+  profile="$(jq -r --argjson d "$device" 'first(.[] | select(.id == $d)
+    | .info.params.Profile[0].index) // empty' <<<"$dump")"
+  want="$(jq -r --argjson d "$device" --arg n "$name" 'first(.[] | select(.id == $d)
+    | .info.params.EnumProfile[]? | select(.name == $n) | .index) // empty' <<<"$dump")"
+  if [ -z "$want" ]; then
+    info "warning: $KEY has no profile \"$name\"; it keeps the one it has"
+    return 0
+  fi
+  [ "$want" != "$profile" ] || return 0
+  wpctl set-profile "$device" "$want" || true
+  for _ in $(seq 20); do
+    now="$(pw-dump "$device" 2>/dev/null | jq -r --argjson d "$device" 'first(.[] | select(.id == $d)
+      | .info.params.Profile[0].index) // empty')" || now=""
+    [ "$now" != "$want" ] || break
     sleep 0.1
   done
-  if [ "$free" = 0 ]; then
+  if [ "$now" = "$want" ]; then
+    # WirePlumber then picks the output, which sets its switches and volume.
+    sleep 0.3
+    info "profile of $KEY: ${ label cardprofile "${VAL[cardprofile]}"; }"
+  else
+    info "warning: could not turn on the profile \"$name\" of $KEY"
+  fi
+}
+
+take_card() {
+  local answer="" held free=0 pcms
+  if [[ ${VAL[cardprofile]} == name:* ]] && visible cardprofile; then set_card_profile; fi
+  # It answers with "taken", or with what went wrong.
+  exec {held}< <(exec "$CARD_TOOL" take "$CARD_INDEX" 2>&1)
+  HOLDER=$!
+  IFS= read -r -t 10 answer <&"$held" || true
+  exec {held}<&-
+  if [ "$answer" != taken ]; then
+    give_card_back
+    info "warning: could not reserve $KEY: ${answer:-no answer}"
+  fi
+
+  # The sound server closes the device after it gave the card away, and once it opened it again for
+  # a moment, so it has to stay free for a bit.
+  pcms="/dev/snd/pcmC${CARD_INDEX}D${KEY#*,}p"
+  for _ in $(seq 30); do
+    if fuser -s "$pcms" 2>/dev/null; then free=0; else free=$((free + 1)); fi
+    [ "$free" -lt 3 ] || break
+    sleep 0.1
+  done
+  if [ "$free" -lt 3 ]; then
     info "$KEY is in use by:"
     fuser -v "$pcms" 2>&1 | tail -n +2 >&2 || true
     die "close those programs and try again"
-  fi
-  if [ -n "$MIXER_STATE" ]; then
-    alsactl -f "$MIXER_STATE" restore "$CARD_INDEX" 2>/dev/null ||
-      info "warning: could not set the volume of $KEY back; if there is no sound, unmute it in alsamixer -c $CARD_INDEX"
-    rm -f "$MIXER_STATE"
-    MIXER_STATE=""
   fi
   [ "${VAL[volume]}" = desktop ] || set_volume "${VAL[volume]}"
 }
@@ -2777,53 +2782,21 @@ volume_db() {
 
 # Sets the card to PERCENT of full volume on PipeWire's scale. The playback controls
 # which are on (or have no switch) go to 0 dB, and Master takes the level, or the
-# first of them if there is no Master. Muted controls stay muted: also the inputs
-# that HDA cards can mix into the output, such as Mic.
+# first of them if there is no Master. Muted controls stay muted.
 set_volume() {
-  local db re="^Simple mixer control '(.*)',([0-9]+)$" line control info controls=() level
+  local db control
   db="${ volume_db "$1"; }"
-  while IFS= read -r line; do
-    [[ $line =~ $re ]] || continue
-    control="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"
-    info="$(amixer -c "$CARD_INDEX" sget "$control" 2>/dev/null)" || continue
-    grep -Eq '^ +Capabilities:.* pvolume( |$)' <<<"$info" || continue
-    ! grep -Eq '^ +[^:]+: Playback .*\[off\]' <<<"$info" || continue
-    controls+=("$control")
-  done < <(amixer -c "$CARD_INDEX" scontrols 2>/dev/null)
-  if [ "${#controls[@]}" = 0 ]; then
-    info "warning: $KEY has no volume control that is on; set its volume on the device"
-    return 0
+  if control="$("$CARD_TOOL" volume "$CARD_INDEX" "$db" 2>&1)"; then
+    info "volume of $KEY: $1% ($db dB)"
+  else
+    info "warning: could not set the volume of $KEY: $control"
   fi
-  level="${controls[0]}"
-  for control in "${controls[@]}"; do
-    [ "$control" != Master,0 ] || level="$control"
-  done
-  for control in "${controls[@]}"; do
-    if [ "$control" = "$level" ]; then
-      amixer -q -c "$CARD_INDEX" -- sset "$control" "${db}dB" 2>/dev/null ||
-        info "warning: could not set the volume of $KEY with ${control%,0}"
-    else
-      amixer -q -c "$CARD_INDEX" -- sset "$control" 0dB 2>/dev/null || true
-    fi
-  done
-  info "volume of $KEY: $1% ($db dB)"
 }
 
-# Looks the card up again by name: after a PipeWire restart, its old id can
-# belong to another object.
-# shellcheck disable=SC2329 # called by cleanup
 give_card_back() {
-  local id=""
-  [ -n "$PW_PROFILE" ] || return 0
-  if [ -n "$PW_NAME" ]; then
-    id="$(pw-dump 2>/dev/null | jq -r --arg n "$PW_NAME" 'first(.[]
-      | select(.type == "PipeWire:Interface:Device" and .info.props["device.name"] == $n)
-      | .id) // empty')" || id=""
-  fi
-  if [ -z "$id" ] || ! wpctl set-profile "$id" "$PW_PROFILE" 2>/dev/null; then
-    info "could not give $KEY back to PipeWire; turn it on in pavucontrol -> Configuration"
-  fi
-  PW_PROFILE=""
+  [ -n "$HOLDER" ] || return 0
+  kill "$HOLDER" 2>/dev/null || true
+  HOLDER=""
 }
 
 # shellcheck disable=SC2329 # called from the EXIT trap
@@ -2833,7 +2806,6 @@ cleanup() {
   # The cursor and line wrapping, which the menu turns off.
   ! have_terminal || printf '\e[?7h\e[?25h' >&2
   [ -z "$TMP" ] || rm -f "$TMP"
-  [ -z "$MIXER_STATE" ] || rm -f "$MIXER_STATE"
   give_card_back
   [ -z "$TTY_STATE" ] || stty "$TTY_STATE" 2>/dev/null || true
   # With --hold, a failure stays readable until Enter.

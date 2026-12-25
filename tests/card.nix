@@ -1,5 +1,6 @@
-# Takes an emulated HDA sound card from the real WirePlumber with osu-perf-card, and gives it back.
-{ card }:
+# Takes an emulated HDA sound card from the real WirePlumber with osu-perf-card, and gives it back:
+# alone, and with the launcher.
+{ osu-perf }:
 {
   name = "osu-perf-card";
   nodes.machine =
@@ -22,8 +23,14 @@
         extraGroups = [ "audio" ];
       };
       environment.systemPackages = [
-        card
+        osu-perf
+        osu-perf.card
         pkgs.alsa-utils
+        # Plays on the card like osu, and shows who holds it.
+        (pkgs.writeShellScriptBin "osu!" ''
+          busctl --user status org.freedesktop.ReserveDevice1.Audio0 | grep ^Comm=
+          aplay -D plughw:0,0 -f S16_LE -r 44100 -c 2 -d 2 /dev/zero && echo OSU PLAYED
+        '')
       ];
     };
   testScript = ''
@@ -98,6 +105,20 @@
         machine.succeed("amixer -c 0 sset Master on")
         machine.succeed("pkill -x osu-perf-card")
         retry(music_plays, 15)
+
+    with subtest("the launcher takes the card for osu, and gives it back"):
+        print(machine.succeed("cat /proc/asound/cards"))
+        key = machine.succeed("sed -n 's/^ 0 \\[\\([^ ]*\\) *\\].*/\\1/p' /proc/asound/cards").strip()
+        for _ in range(3):
+            out = machine.succeed(
+                "cd /home/alice && "
+                + user(f"HOME=/home/alice OSU_PERF_LAUNCHER_DEFAULT_OSU=path OSU_PERF_LAUNCHER_CARD={key},0 osu-perf </dev/null 2>&1")
+            )
+            print(out)
+            assert "Comm=osu-perf-card" in out and "OSU PLAYED" in out and "warning" not in out, out
+            machine.wait_until_fails("pgrep -x osu-perf-card", timeout=5)
+            retry(music_plays, 15)
+            machine.succeed(OWNER + " | grep wireplumber")
 
     with subtest("without D-Bus it says so"):
         status, out = machine.execute("env -i $(command -v osu-perf-card) take 0 2>&1")

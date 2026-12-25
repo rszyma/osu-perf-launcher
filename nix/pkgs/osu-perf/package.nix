@@ -9,7 +9,6 @@
   makeDesktopItem,
   symlinkJoin,
   stdenv,
-  alsa-utils, # aplay, alsactl
   coreutils, # realpath, mktemp, chmod --reference, sort
   gawk,
   gitMinimal, # branches of local clones
@@ -18,10 +17,8 @@
   gum,
   gzip, # zcat
   jq,
-  pipewire, # pw-dump
   psmisc, # fuser
   wayland-utils, # wayland-info
-  wireplumber, # wpctl
   xdg-terminal-exec,
   alsaforce,
   # The flake that builds osu, and has the bpftrace and the live view for the doctor. By default
@@ -58,18 +55,16 @@ let
   launcher = writeShellApplication {
     name = "osu-perf";
     runtimeInputs = [
-      alsa-utils
       coreutils
       gitMinimal
       gum
       jq
-      pipewire
       psmisc
       wayland-utils
-      wireplumber
     ];
     text = ''
       ALSAFORCE=${lib.getExe alsaforce}
+      CARD_TOOL=${lib.getExe card}
       DOCTOR=${lib.getExe doctor}
       SELF_FLAKE=${lib.escapeShellArg flake}
       LOCKED_GLIBC=${lib.escapeShellArg (lockedVersions.glibc or "")}

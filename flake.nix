@@ -124,7 +124,7 @@
 
         # In a VM with an emulated sound card.
         card = pkgs.testers.runNixOSTest (
-          import ./tests/card.nix { inherit (self.packages.${system}.osu-perf) card; }
+          import ./tests/card.nix { inherit (self.packages.${system}) osu-perf; }
         );
 
         # The links between the README and the docs, with their #headings and pictures. Links to

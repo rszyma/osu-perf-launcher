@@ -36,21 +36,29 @@ BUILDS = "these %d derivations will be built:\n"
 OSU_BUILD = "  /nix/store/x-osu-lazer-2026.1223.1-source.drv\n"
 SMALL_BUILD = "  /nix/store/x-wrapper.drv\n"
 TWO_DOWNLOADS = "these 2 paths will be fetched (1.4 GiB download, 3.0 GiB unpacked):\n  /nix/store/x-a\n  /nix/store/x-b"
-# The pause makes a reader which stops at the first card fail with "Broken pipe".
-CARDS = """if [ "$1" = -l ]; then
-  echo "card 9: Fake [Fake Audio], device 0: ALC257 Analog [ALC257 Analog]"
-  sleep 0.05
-  echo "card 8: DX1 [DX1], device 0: USB Audio [USB Audio]"
-else
-  %s
-fi"""
-RATES = 'echo "RATE: [44100 96000]" >&2'
-BUSY = 'echo "audio open error: Device or resource busy" >&2; exit 1'
+CARDS = """ 8 [DX1            ]: USB-Audio - DX1
+                      Topping DX1 at usb-0000:00:14.0-1, high speed
+ 9 [Fake           ]: HDA-Intel - Fake Audio
+                      Fake Audio at 0x6000 irq 1
+"""
+PCMS = """09-00: ALC257 Analog : ALC257 Analog : playback 1 : capture 1
+09-01: Mic : Mic : capture 1
+08-00: USB Audio : USB Audio : playback 1
+"""
+# The helper for the sound card: "take" holds it.
+CARD_TOOL = """case "$1" in
+  rates) %s ;;
+  take) echo "$$" >"$HOME/holder"; %s ;;
+esac"""
+RATES = "echo 44100 96000"
+BUSY = "echo Device or resource busy >&2; exit 1"
+TAKE = "echo taken; exec sleep 60"
 
 
 class Launcher:
-    def __init__(self, osu="source", rows=50, picks=None, nix="", card=RATES, env=None, ini=None):
+    def __init__(self, osu="source", rows=50, picks=None, nix="", card=RATES, take=TAKE, env=None, ini=None):
         self.rows, self.nix, self.card, self.env, self.osu = rows, nix, card, env or {}, osu
+        self.take = take
         self.home = tempfile.mkdtemp(prefix="osu-perf-test-")
         self.picks = self.home + "/.local/state/osu-perf-launcher/profiles/default/"
         os.makedirs(self.picks)
@@ -72,12 +80,21 @@ class Launcher:
 
     def start(self):
         self.script("nix", f"cat >&2 <<'END'\n{self.nix}\nEND")
-        self.script("aplay", CARDS % self.card)
+        self.script("osu-perf-card", CARD_TOOL % (self.card, self.take))
+        for tool in ("pw-dump", "wpctl"):
+            if not os.path.exists(f"{self.home}/bin/{tool}"):
+                self.script(tool, "")
+        os.makedirs(self.home + "/asound", exist_ok=True)
+        for name, text in (("cards", CARDS), ("pcm", PCMS)):
+            with open(f"{self.home}/asound/{name}", "w") as f:
+                f.write(text)
         self.script("gamemoderun", 'exec "$@"')
         self.script("osu!", "env | grep ^ALSAFORCE_; echo OSU RAN")
         # The launcher puts its own programs first in PATH.
         with open(LAUNCHER) as f:
             text = f.read().replace("/sys/class/sound/", f"{self.home}/sound/")
+            text = text.replace("/proc/asound/", f"{self.home}/asound/")
+            text = re.sub("^CARD_TOOL=.*", f"CARD_TOOL={self.home}/bin/osu-perf-card", text, flags=re.M)
         prog = self.home + "/osu-perf"
         with open(prog, "w") as f:
             f.write(text.replace('export PATH="', f'export PATH="{self.home}/bin:', 1))
@@ -375,6 +392,32 @@ def card_profiles_are_named_by_their_outputs():
         assert f"Fake,0 · {short} · 5.80 ms buffer" in m.line(), m.line()
         m.open("Sound", "Card profile")
         m.press("right")
+
+
+def the_card_is_held_while_osu_runs():
+    for take, warning in ((TAKE, ""), ("echo jackd does not give the card away >&2; exit 1", "could not reserve Fake,0: jackd does not")):
+        m = Launcher(osu="path", picks={"soundcard": "Fake 0"}, take=take)
+        m.script("osu!", 'kill -0 "$(cat "$HOME/holder")" 2>/dev/null && echo CARD HELD; echo OSU RAN')
+        m.launch()
+        m.wait(lambda: "OSU RAN" in m.text())
+        assert ("CARD HELD" in m.text()) == (not warning), m.text()
+        assert warning in m.text(), m.text()
+        os.waitpid(m.pid, 0)
+        with open(m.home + "/holder") as f:
+            holder = int(f.read())
+        time.sleep(0.2)
+        assert not os.path.exists(f"/proc/{holder}"), "the card goes back"
+
+
+def the_card_profile_needs_the_tools_of_pipewire():
+    class NoPipeWire(Launcher):
+        def script(self, name, text):
+            if name not in ("pw-dump", "wpctl"):
+                super().script(name, text)
+
+    m = NoPipeWire(picks={"soundcard": "Fake 0", "card-profile": "name:a"})
+    m.open("Sound", "Card profile")
+    assert "Needs pw-dump and wpctl" in m.text(), m.text()
 
 
 def choices_which_ask_have_a_dot():
@@ -827,7 +870,7 @@ TESTS = [
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, usb_1_speed_warns, period_of_a_picked_card, sample_rate_of_the_card,
     profiles, notes_of_the_profiles, notes_leave_out_what_all_profiles_have,
-    rename_a_profile, what_is_left_to_build,
+    rename_a_profile, what_is_left_to_build, the_card_is_held_while_osu_runs, the_card_profile_needs_the_tools_of_pipewire,
 ]  # fmt: skip
 
 
