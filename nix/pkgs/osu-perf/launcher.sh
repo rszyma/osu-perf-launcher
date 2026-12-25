@@ -2267,7 +2267,7 @@ build_args() {
 }
 
 # What a build needs, from a dry run of nix: "built already", "nothing to
-# build", "download X; build osu (1-2 min), 3 small", or "not checked: why".
+# build", "download X; build osu (1-2 min)", or "not checked: why".
 # Nix knows download sizes, but not the sizes of what it builds: those get rough
 # build times instead. Kept per combination of build picks for the session.
 declare -A ESTIMATE=()
@@ -2292,7 +2292,7 @@ build_key() {
 # The text for ESTIMATE from the log of a dry run which succeeded.
 # shellcheck disable=SC2329 # called from estimate_poll
 parse_estimate() {
-  local log="$1" line names=() others=0 fetch="" name todo=() building=0 text
+  local log="$1" line names=() others="" fetch="" name todo=() building=0 text
   while IFS= read -r line; do
     case "$line" in
       "this derivation will be built:" | "these "*" derivations will be built:") building=1 ;;
@@ -2303,7 +2303,7 @@ parse_estimate() {
         case "$name" in
           mesa-*) names+=("Mesa (5-20 min)") ;;
           osu-lazer-*-source) names+=("osu (1-2 min)") ;;
-          *) others=$((others + 1)) ;;
+          *) others=1 ;; # wrappers and the like: seconds
         esac
         ;;
       "this path will be fetched ("* | "these "*" paths will be fetched ("*)
@@ -2317,11 +2317,12 @@ parse_estimate() {
 
 
   [ -z "$fetch" ] || todo+=("download $fetch")
-  if [ "${#names[@]}" -gt 0 ] || [ "$others" -gt 0 ]; then
-    [ "$others" = 0 ] || names+=("$others small")
+  if [ "${#names[@]}" -gt 0 ]; then
     line="build ${names[0]}"
     for name in "${names[@]:1}"; do line+=", $name"; done
     todo+=("$line")
+  elif [ -n "$others" ]; then
+    todo+=("a short build")
   fi
   text="built already"
   if [ "${#todo[@]}" != 0 ]; then

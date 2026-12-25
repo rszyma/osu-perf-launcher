@@ -32,6 +32,9 @@ PINK = "ff87d7"
 BLUE = "87d7ff"
 
 ONE_DOWNLOAD = "this path will be fetched (271.7 MiB download, 900.0 MiB unpacked):\n  /nix/store/x-osu"
+BUILDS = "these %d derivations will be built:\n"
+OSU_BUILD = "  /nix/store/x-osu-lazer-2026.1215.0-source.drv\n"
+SMALL_BUILD = "  /nix/store/x-wrapper.drv\n"
 TWO_DOWNLOADS = "these 2 paths will be fetched (1.4 GiB download, 3.0 GiB unpacked):\n  /nix/store/x-a\n  /nix/store/x-b"
 # The pause makes a reader which stops at the first card fail with "Broken pipe".
 CARDS = """if [ "$1" = -l ]; then
@@ -801,7 +804,9 @@ def rename_a_profile():
 
 
 def what_is_left_to_build():
-    for nix, text in (("", "✔ ready"), (ONE_DOWNLOAD, "↓ download 271.7 MiB"), (TWO_DOWNLOADS, "↓ download 1.4 GiB")):
+    for nix, text in (("", "✔ ready"), (ONE_DOWNLOAD, "↓ download 271.7 MiB"), (TWO_DOWNLOADS, "↓ download 1.4 GiB"),
+                      (BUILDS % 2 + OSU_BUILD + SMALL_BUILD, r"build osu \(1-2 min\)"),
+                      (BUILDS % 2 + SMALL_BUILD * 2, "a short build")):
         m = Launcher(nix=nix)
         assert re.search(f"Launch +{text}$", m.text(), re.M), text
         # Also after the help was drawn.
