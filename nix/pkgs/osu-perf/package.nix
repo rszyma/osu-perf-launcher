@@ -12,7 +12,7 @@
   alsa-utils, # aplay, alsactl
   coreutils, # realpath, mktemp, chmod --reference, sort
   gawk,
-  git, # branches of local clones
+  gitMinimal, # branches of local clones
   gnugrep,
   gnused,
   gum,
@@ -59,7 +59,7 @@ let
     runtimeInputs = [
       alsa-utils
       coreutils
-      git
+      gitMinimal
       gum
       jq
       pipewire
