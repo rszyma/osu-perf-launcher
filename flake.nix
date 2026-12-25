@@ -64,41 +64,47 @@
             pkgs.callPackage ./nix/pkgs/mesa-with-fix/package.nix ({ inherit mesa; } // args)
           )
         ) fixes;
-    in
-    {
-      packages.${system} = {
-        default = self.packages.${system}.osu-perf;
+      launcherFor = system: rec {
+        default = osu-perf;
 
         # The launcher: picks how to build osu and its latency settings on one screen, then
         # builds osu from the parts below (with the system's nix) and runs it.
         # `osu-perf doctor` checks the system and a running osu instead.
-        osu-perf = pkgs.callPackage ./nix/pkgs/osu-perf/package.nix {
+        osu-perf = inputs.nixpkgs.legacyPackages.${system}.callPackage ./nix/pkgs/osu-perf/package.nix {
           inherit (inputs.alsaforce.packages.${system}) alsaforce;
           flake = "path:${self}";
           inherit lockedVersions;
         };
-        doctor = self.packages.${system}.osu-perf.doctor;
+        doctor = osu-perf.doctor;
+      };
+    in
+    {
+      # Only for `osu-perf doctor`, for example on a Raspberry Pi: osu itself is built for x86_64 only.
+      packages.aarch64-linux = launcherFor "aarch64-linux";
 
-        # The launcher in the patched niri, to run from a TTY console. niri compiles in some minutes.
-        tty = pkgs.callPackage ./nix/pkgs/osu-perf-compositor/package.nix {
-          inherit (inputs.niri.packages.${system}) niri;
-          inherit (self.packages.${system}) osu-perf;
-          flake = "path:${self}";
-        };
+      packages.${system} =
+        launcherFor system
+        // {
+          # The launcher in the patched niri, to run from a TTY console. niri compiles in some minutes.
+          tty = pkgs.callPackage ./nix/pkgs/osu-perf-compositor/package.nix {
+            inherit (inputs.niri.packages.${system}) niri;
+            inherit (self.packages.${system}) osu-perf;
+            flake = "path:${self}";
+          };
 
-        # osu!lazer built from the osu and osu-framework branches with the latency patches.
-        # No online functionality due to build from source. Compiles in 1-2 minutes.
-        osu-source = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
-          osuSrc = inputs.osu-with-patches;
-          osuFrameworkSrc = inputs.osu-framework-with-patches;
-        };
-        # The stock release, for comparison.
-        osu-release = inputs.lazer-tracking.packages.${system}.lazer;
+          # osu!lazer built from the osu and osu-framework branches with the latency patches.
+          # No online functionality due to build from source. Compiles in 1-2 minutes.
+          osu-source = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
+            osuSrc = inputs.osu-with-patches;
+            osuFrameworkSrc = inputs.osu-framework-with-patches;
+          };
+          # The stock release, for comparison.
+          osu-release = inputs.lazer-tracking.packages.${system}.lazer;
 
-        # The graphics driver for systems without /run/opengl-driver, which is all but NixOS.
-        inherit (pkgs) mesa;
-      }
-      // mesaFixes;
+          # The graphics driver for systems without /run/opengl-driver, which is all but NixOS.
+          inherit (pkgs) mesa;
+        }
+        // mesaFixes;
 
       checks.${system} = {
         menu =
