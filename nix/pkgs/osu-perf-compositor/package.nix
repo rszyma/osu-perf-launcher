@@ -1,4 +1,4 @@
-# The launcher together with the patched niri, to run from a text console without a desktop.
+# The launcher together with the patched niri, to run from a TTY console without a desktop.
 {
   lib,
   writeShellApplication,

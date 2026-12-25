@@ -1,5 +1,5 @@
 # Usage: osu-perf-with-compositor [--window] [OSU-PERF ARGS...]
-# Starts niri on this text console with the launcher in it, and quits niri after the launcher.
+# Starts niri on this TTY console with the launcher in it, and quits niri after the launcher.
 
 window=0
 release_screen=()
@@ -8,7 +8,7 @@ exec 3>&1
 case "${1:-}" in
   -h | --help)
     echo "Usage: osu-perf-with-compositor [--window] [OSU-PERF ARGS...]"
-    echo "Starts the patched niri on a text console (Ctrl+Alt+F2), with osu-perf in it."
+    echo "Starts the patched niri on a TTY console (Ctrl+Alt+F2), with osu-perf in it."
     echo "       --window   open niri as a window of this desktop, only to look at it"
     echo "Your own niri settings: ~/.config/osu-perf/niri.kdl"
     exit
@@ -37,7 +37,7 @@ if [ "$window" = 0 ]; then
       kmscon_tty="/dev/tty${XDG_VTNR:-}"
       exec 3>/dev/tty
     else
-      die "this must run on a text console, not over SSH or in tmux. Press Ctrl+Alt+F2 and log in there."
+      die "this must run on a TTY console, not over SSH or in tmux. Press Ctrl+Alt+F2 and log in there."
     fi
   fi
 fi

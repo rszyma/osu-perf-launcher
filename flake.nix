@@ -79,7 +79,7 @@
         };
         doctor = self.packages.${system}.osu-perf.doctor;
 
-        # The launcher in the patched niri, to run from a text console. niri compiles in some minutes.
+        # The launcher in the patched niri, to run from a TTY console. niri compiles in some minutes.
         tty = pkgs.callPackage ./nix/pkgs/osu-perf-compositor/package.nix {
           inherit (inputs.niri.packages.${system}) niri;
           inherit (self.packages.${system}) osu-perf;
