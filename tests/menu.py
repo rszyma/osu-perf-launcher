@@ -475,6 +475,19 @@ def key_delay_warns():
     assert re.search("0.5 ms key delay +⚠$", m.line()) and "to mimic stable" in m.text(), m.line()
 
 
+def late_cursor():
+    m = Launcher()
+    m.open("Frames and input", "Late cursor")
+    assert " off" in m.line() and "newest mouse position" in " ".join(m.text().split())
+    m.press("enter")
+    assert "on ●" in m.line()
+    m.press("esc")
+    assert "late cursor" in m.line()
+    m = Launcher(osu="path")
+    m.open("Frames and input", "Late cursor")
+    assert "Late cursor             —" in m.line() and "Only for the patched osu" in m.text()
+
+
 def undo():
     m = Launcher(picks={"soundcard": "Fake 0", "period": "64"})
     m.open("Frames and input", "Fresh input")
@@ -739,7 +752,7 @@ TESTS = [
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,
     summary_names_the_mesa_fixes_which_are_off, summary_has_the_buffer_of_the_card, card_profiles_are_named_by_their_outputs,
     settings_of_osu_which_turn_off_the_pacing,
-    sources, undo, key_delay_warns,
+    sources, undo, key_delay_warns, late_cursor,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, sample_rate_of_the_card,

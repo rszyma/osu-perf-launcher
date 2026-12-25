@@ -20,6 +20,7 @@
 #   ALSAFORCE_BUFFER=FRAMES          (e.g. 128; else the picked periods × period)
 #   OSU_FRAMEWORK_MAXIMUM_FPS=HZ     (e.g. 2000)
 #   OSU_FRAMEWORK_KEY_DELAY=0..20    (in ms, e.g. 0.5; 0 registers keys at once)
+#   OSU_FRAMEWORK_LATE_CURSOR=1|0    (1: draws the cursor at the newest mouse position)
 #   OSU_FRAMEWORK_FRAME_PACING=1|0
 #   OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS=1..8
 #   OSU_FRAMEWORK_FRAME_PACING_DEADLINE=1|0
@@ -135,21 +136,21 @@ done < <(list_devices)
 # Values are text, as in the remembered files: "unset" leaves osu's own value.
 
 BUILD_IDS=(osu osu_src fw_src mesa mesa_trim mesa_scanout)
-RUNTIME_IDS=(video device cardprofile volume rate period periods update keydelay pacing slots fresh deadline framelog gamemode prefix)
+RUNTIME_IDS=(video device cardprofile volume rate period periods latecursor update keydelay pacing slots fresh deadline framelog gamemode prefix)
 IDS=("${BUILD_IDS[@]}" "${RUNTIME_IDS[@]}")
 declare -A TITLE=(
   [osu]="osu" [osu_src]="osu source" [fw_src]="Framework source"
   [mesa]="Patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="ALSA device" [cardprofile]="Card profile" [volume]="Volume" [rate]="ALSA sample rate" [period]="ALSA period size" [periods]="ALSA buffer"
   [video]="Display protocol" [update]="Update rate" [keydelay]="Key delay" [pacing]="Frame pacing" [slots]="Frames per refresh"
-  [fresh]="Fresh input" [deadline]="Compositor deadline" [framelog]="Frame log" [gamemode]="Gamemode" [prefix]="Command prefix"
+  [latecursor]="Late cursor" [fresh]="Fresh input" [deadline]="Compositor deadline" [framelog]="Frame log" [gamemode]="Gamemode" [prefix]="Command prefix"
 )
 declare -A WHAT=(
   [osu]="osu build" [osu_src]="osu source" [fw_src]="framework source"
   [mesa]="patched Mesa" [mesa_trim]="Mesa stutter fix" [mesa_scanout]="Mesa direct scanout fix"
   [device]="audio device" [cardprofile]="card profile" [volume]="volume" [rate]="sample rate" [period]="period size" [periods]="buffer size in periods"
   [video]="display protocol" [update]="update rate" [keydelay]="key delay" [pacing]="frame pacing" [slots]="frames per refresh"
-  [fresh]="fresh input" [deadline]="compositor deadline" [framelog]="frame log" [gamemode]="gamemode" [prefix]="command prefix"
+  [latecursor]="late cursor" [fresh]="fresh input" [deadline]="compositor deadline" [framelog]="frame log" [gamemode]="gamemode" [prefix]="command prefix"
 )
 # The titles in the rows of the screen, where settings which only apply with the row above show as
 # parts of it.
@@ -162,7 +163,7 @@ declare -A PAGE_IDS=(
   [game]="osu osu_src fw_src"
   [graphics]="video mesa mesa_trim mesa_scanout"
   [sound]="device cardprofile volume rate period periods"
-  [input]="pacing slots fresh deadline update keydelay"
+  [input]="pacing slots fresh deadline latecursor update keydelay"
   [extras]="gamemode framelog prefix"
 )
 # The variables which fix a setting. The build settings have none; ALSAFORCE_BUFFER
@@ -171,7 +172,7 @@ declare -A ENV_VAR=(
   [device]=OSU_PERF_LAUNCHER_CARD [cardprofile]=OSU_PERF_LAUNCHER_CARD_PROFILE [volume]=OSU_PERF_LAUNCHER_VOLUME [rate]=ALSAFORCE_RATE [period]=ALSAFORCE_PERIOD
   [video]=SDL_VIDEO_DRIVER [update]=OSU_FRAMEWORK_MAXIMUM_FPS [keydelay]=OSU_FRAMEWORK_KEY_DELAY [pacing]=OSU_FRAMEWORK_FRAME_PACING
   [slots]=OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS [deadline]=OSU_FRAMEWORK_FRAME_PACING_DEADLINE
-  [fresh]=OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE [framelog]=OSU_FRAMEWORK_FRAME_LOG
+  [latecursor]=OSU_FRAMEWORK_LATE_CURSOR [fresh]=OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE [framelog]=OSU_FRAMEWORK_FRAME_LOG
   [gamemode]=OSU_PERF_LAUNCHER_GAMEMODE [prefix]=OSU_PERF_LAUNCHER_PREFIX
 )
 # The files of the remembered picks.
@@ -180,7 +181,7 @@ declare -A FILE=(
   [mesa]=mesa-fix [mesa_trim]=mesa-stutter-fix [mesa_scanout]=mesa-scanout-fix
   [device]=soundcard [cardprofile]=card-profile [volume]=volume [rate]=rate [period]=period [periods]=periods
   [video]=display-protocol [update]=update-rate [keydelay]=click-delay [pacing]=frame-pacing [slots]=pacing-slots
-  [fresh]=pacing-fresh-input [deadline]=pacing-deadline [framelog]=frame-log [gamemode]=gamemode [prefix]=command-prefix
+  [latecursor]=late-cursor [fresh]=pacing-fresh-input [deadline]=pacing-deadline [framelog]=frame-log [gamemode]=gamemode [prefix]=command-prefix
 )
 # The values which can be typed in. Values outside these ranges fail in the
 # driver or crackle loudly.
@@ -270,6 +271,16 @@ Raise it until they disappear.
 Note on VRR:
 If both your monitor and compositor support VRR, you should enable it, and then set this option to 1 and forget about it.
 That's because the types of frame delays/drops that the values >1 intend to fix just don't happen with VRR on."
+  [latecursor]="osu reads the mouse at the start of a game update, and draws the cursor later, on another thread.
+With this on, it reads the mouse again just before it draws the cursor, and draws the cursor there.
+The slower the updates and the drawing, the more it helps.
+
+Only the picture of the cursor changes: hits, sliders and replays use the same positions as before.
+
+Caveats:
+- The cursor can be slightly ahead of its trail and of the rest of the frame.
+- Only for a mouse: with osu's own tablet driver, or a tablet which the system reports as a pen, nothing changes.
+- Needs osu and osu-framework sources with OSU_FRAMEWORK_LATE_CURSOR; others ignore it."
   [fresh]="Runs a game update right before each shown frame is drawn, so that the frame has the newest input.
 
 Without it, updates run on their own timer, and a frame takes the newest one, which is up to one update old
@@ -325,7 +336,7 @@ check() {
     device) [ "$v" = skip ] || [ -n "${DEVICE_NAME[$v]+x}" ] ;;
     cardprofile) [[ $v == current || ($v == name:?* && $v != *$'\n'*) ]] ;;
     volume) [ "$v" = desktop ] || { [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && [ "$v" -le 100 ]; } ;;
-    pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
+    pacing | latecursor | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) [[ $v =~ ^[01]$ ]] ;;
     slots) [[ $v =~ ^[1-8]$ ]] ;;
     keydelay) [[ $v =~ ^(0|0\.[0-9]?[1-9]|(1?[1-9]|10)(\.[0-9]?[1-9])?|20)$ ]] ;;
     prefix) [[ $v == none || ($v =~ ^cmd:.*[^[:space:]] && $v != *$'\n'*) ]] ;;
@@ -358,7 +369,7 @@ visible() {
     rate | period) [ "${VAL[device]}" != skip ] || lock "$1" >/dev/null ;;
     periods) visible period && is_number "${VAL[period]}" ;;
     # Settings of the patched osu-framework: only the patched build gets them.
-    update | keydelay) reads_framework_settings ;;
+    latecursor | update | keydelay) reads_framework_settings ;;
     pacing) reads_framework_settings && [ "${ video; }" != x11 ] ;;
     slots | fresh | deadline | framelog) reads_framework_settings && [ "${ video; }" != x11 ] && [ "${VAL[pacing]}" != 0 ] ;;
     gamemode) [ -z "${ no_gamemode; }" ] ;;
@@ -378,7 +389,7 @@ unused_because() {
     periods)
       if ! visible period; then unused_because period; else echo "only with a period size set"; fi
       ;;
-    update | keydelay) echo "only for the patched osu" ;;
+    latecursor | update | keydelay) echo "only for the patched osu" ;;
     pacing)
       if ! reads_framework_settings; then echo "only for the patched osu"; else echo "only on Wayland"; fi
       ;;
@@ -480,6 +491,8 @@ set_defaults() {
       keydelay) DEFAULT[$id]=0 ;;
       # Compositors without the protocol ignore it: the pacer then works as with it off.
       deadline) DEFAULT[$id]=1 ;;
+      # New, and not tried on enough computers yet.
+      latecursor) DEFAULT[$id]=0 ;;
       fresh) DEFAULT[$id]=1 ;;
       prefix) DEFAULT[$id]=none ;;
       volume) DEFAULT[$id]=desktop ;;
@@ -605,8 +618,8 @@ label() {
     *_src:branch:*) echo "branch ${2##*@}" ;;
     *_src:tree:*) echo "local files" ;;
     *_src:ref:*) echo "${2#ref:}" ;;
-    pacing:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
-    pacing:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
+    pacing:1 | latecursor:1 | fresh:1 | deadline:1 | framelog:1 | gamemode:1 | mesa_trim:1 | mesa_scanout:1) echo on ;;
+    pacing:0 | latecursor:0 | fresh:0 | deadline:0 | framelog:0 | gamemode:0 | mesa_trim:0 | mesa_scanout:0) echo off ;;
     # Unset shows osu's own value, which it then uses.
     rate:unset) echo "$DEFAULT_RATE Hz" ;;
     period:unset) echo "$DEFAULT_PERIOD_MS ms" ;;
@@ -661,6 +674,7 @@ about() {
     keydelay) echo "mimics the timing of stable, which registers key presses slightly late; some players may prefer it" ;;
     pacing) echo "a better VSync: input latency comparable to 1000+ FPS, and even frames" ;;
     slots) echo "more give fewer frame drops, for more CPU and GPU time" ;;
+    latecursor) echo "draws the cursor at the newest mouse position; experimental" ;;
     fresh) echo "lower and more even input latency, by up to one game update" ;;
     deadline) echo "fewer late frames, with a compositor that tells its deadline (so far only a patched niri)" ;;
     framelog) echo "only for \`osu-perf doctor --live\` in another terminal; Launch with live view has it on" ;;
@@ -857,7 +871,7 @@ choices() {
       printf '%s\n' skip "${DEVICE_KEYS[@]}"
       check device "${VAL[device]}" || echo "${VAL[device]}"
       ;;
-    pacing | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
+    pacing | latecursor | fresh | deadline | framelog | gamemode | mesa_trim | mesa_scanout) printf '%s\n' 1 0 ;;
     cardprofile)
       echo current
       for v in "${PROFILE_NAMES[@]}"; do echo "name:$v"; done
@@ -1735,6 +1749,7 @@ summary() {
           [ "${VAL[fresh]}" = 1 ] || picked fresh "no fresh input"
           [ "${VAL[deadline]}" = 1 ] || picked deadline "no compositor deadline"
         fi
+        [ "${VAL[latecursor]}" = 0 ] || picked latecursor "late cursor"
         [ "${VAL[update]}" = unset ] || picked update "${ label update "${VAL[update]}"; } updates"
         [ "${VAL[keydelay]}" = 0 ] || picked keydelay "${ label keydelay "${VAL[keydelay]}"; } key delay"
       fi
@@ -2790,7 +2805,7 @@ if [ -n "$TTY_STATE" ]; then stty "$TTY_STATE"; fi
 
 build
 
-for id in rate period video update keydelay pacing slots fresh deadline; do
+for id in rate period video latecursor update keydelay pacing slots fresh deadline; do
   lock "$id" >/dev/null && continue
   if visible "$id" && is_number "${VAL[$id]}"; then
     export "${ENV_VAR[$id]}=${VAL[$id]}"
@@ -2840,6 +2855,7 @@ fi
 [ "${OSU_FRAMEWORK_KEY_DELAY:-0}" = 0 ] || info "registering key presses $OSU_FRAMEWORK_KEY_DELAY ms late, like stable"
 [ "${OSU_FRAMEWORK_FRAME_PACING:-}" != 0 ] || info "frame pacing off"
 [ -z "${OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS:-}" ] || info "at most $OSU_FRAMEWORK_FRAME_PACING_MAX_SLOTS frames per refresh"
+[ "${OSU_FRAMEWORK_LATE_CURSOR:-}" != 1 ] || info "the cursor is drawn at the newest mouse position"
 [ "${OSU_FRAMEWORK_FRAME_PACING_WAKE_UPDATE:-}" != 1 ] || info "a game update runs right before each shown frame"
 [ "${OSU_FRAMEWORK_FRAME_PACING_DEADLINE:-}" != 1 ] || info "frame pacing uses the compositor's deadline if it reports one"
 [ -z "${OSU_FRAMEWORK_FRAME_LOG:-}" ] || info "osu writes its frame log to ${ tilde "$OSU_FRAMEWORK_FRAME_LOG"; }"
