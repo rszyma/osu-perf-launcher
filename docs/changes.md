@@ -39,7 +39,7 @@ This is not meant to compete with the official osu!. It shows that there is stil
 | [**Update rate above 1000 Hz**](https://github.com/rszyma/osu-framework/commit/8d8c000f0) | raises the limit of osu! for game updates | the cursor is about 0.25 ms newer at 2000 Hz, less with Fresh input | no |
 | [**Merged mouse movements**](https://github.com/rszyma/osu-framework/commit/7d8016040) | handles all mouse reports of one update together | 0.1 ms less CPU work per update with a 4000 Hz mouse | yes |
 | [**Mouse before keys**](https://github.com/rszyma/osu-framework/commit/6aa8cf759) | moves the cursor first, and then handles the key press | a tap counts where the cursor is now, not where it was one update ago. This is closer to osu!stable | yes |
-| [**Current song time**](https://github.com/rszyma/osu/commit/ad31b7ebf2) | moves the song time forward first, and then judges the key press | a tap is no longer judged up to 1 ms too early. This is closer to osu!stable | yes |
+| [**Current song time**](https://github.com/rszyma/osu/commit/5f9087cdca) | moves the song time forward first, and then judges the key press | a tap is no longer judged up to 1 ms too early. This is closer to osu!stable | yes |
 
 Frame pacing needs Wayland and the OpenGL renderer, which is the default of osu! on Linux. [Why not Vulkan?](low-frame-rate.md#why-opengl-and-not-vulkan)
 It is most exact with the patched compositor (niri). In other compositors, osu! has to learn from late frames when a frame has to be ready.

@@ -114,10 +114,10 @@
       "flake": false,
       "locked": {
         "lastModified": 1798192520,
-        "narHash": "sha256-g4YiG3mtaswXjn/pjM2wc5OQb26AEIkX8WTP9lRdQgs=",
+        "narHash": "sha256-vyTycnW9XM47vf0KEcV4e1fmRbA2S046qoKk56kR760=",
         "owner": "rszyma",
         "repo": "osu",
-        "rev": "ad31b7ebf2647c4dab7027d8704f9480e9914f24",
+        "rev": "5f9087cdcaade3dbf0f0296b31102c788f17980e",
         "type": "github"
       },
       "original": {
