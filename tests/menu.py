@@ -13,11 +13,13 @@ import re
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 import traceback
 
@@ -35,7 +37,9 @@ ONE_DOWNLOAD = "this path will be fetched (271.7 MiB download, 900.0 MiB unpacke
 BUILDS = "these %d derivations will be built:\n"
 OSU_BUILD = "  /nix/store/x-osu-lazer-2026.1223.1-source.drv\n"
 SMALL_BUILD = "  /nix/store/x-wrapper.drv\n"
-TWO_DOWNLOADS = "these 2 paths will be fetched (1.4 GiB download, 3.0 GiB unpacked):\n  /nix/store/x-a\n  /nix/store/x-b"
+TWO_DOWNLOADS = (
+    "these 2 paths will be fetched (1.4 GiB download, 3.0 GiB unpacked):\n  /nix/store/x-a\n  /nix/store/x-b"
+)
 CARDS = """ 8 [DX1            ]: USB-Audio - DX1
                       Topping DX1 at usb-0000:00:14.0-1, high speed
  9 [Fake           ]: HDA-Intel - Fake Audio
@@ -90,14 +94,24 @@ class Launcher:
                 f.write(text)
         self.script("gamemoderun", 'exec "$@"')
         self.script("osu!", "env | grep ^ALSAFORCE_; echo OSU RAN")
-        # The launcher puts its own programs first in PATH.
+        # A copy of the launcher which sees the stand-ins. It puts its own programs first in PATH.
         with open(LAUNCHER) as f:
-            text = f.read().replace("/sys/class/sound/", f"{self.home}/sound/")
-            text = text.replace("/proc/asound/", f"{self.home}/asound/")
-            text = re.sub("^CARD_TOOL=.*", f"CARD_TOOL={self.home}/bin/osu-perf-card", text, flags=re.M)
+            text = f.read()
+        source = re.search(r"-I (/nix/store/\S+)", text)[1]
+        code = self.home + "/launcher"
+        os.makedirs(code, exist_ok=True)
+        for name in os.listdir(source):
+            if not name.endswith(".py"):
+                continue
+            with open(f"{source}/{name}") as f:
+                module = f.read().replace("/sys/class/sound/", f"{self.home}/sound/")
+            with open(f"{code}/{name}", "w") as f:
+                f.write(module.replace("/proc/asound/", f"{self.home}/asound/"))
+        text = text.replace(source, code).replace('export PATH="', f'export PATH="{self.home}/bin:', 1)
+        text = re.sub("^export CARD_TOOL=.*", f"export CARD_TOOL={self.home}/bin/osu-perf-card", text, flags=re.M)
         prog = self.home + "/osu-perf"
         with open(prog, "w") as f:
-            f.write(text.replace('export PATH="', f'export PATH="{self.home}/bin:', 1))
+            f.write(text)
         os.chmod(prog, 0o755)
         self.screen = pyte.Screen(130, self.rows)
         self.stream = pyte.ByteStream(self.screen)
@@ -138,7 +152,7 @@ class Launcher:
         for key in keys:
             os.write(self.fd, KEYS.get(key, key).encode())
             self.read(5)
-            assert ": line " not in self.text(), "an error of the script"
+            assert f"{self.home}/launcher/" not in self.text(), "an error of the launcher"
 
     def quit(self):
         os.write(self.fd, KEYS["quit"].encode())
@@ -353,7 +367,10 @@ def settings_of_osu_which_turn_off_the_pacing():
     ):
         m = Launcher(ini=ini, env=env)
         m.go("Frames and input")
-        assert ("⚠ frame pacing doesn't work with " + text in m.line()) if text else "doesn't work" not in m.text(), (ini, m.line())
+        assert ("⚠ frame pacing doesn't work with " + text in m.line()) if text else "doesn't work" not in m.text(), (
+            ini,
+            m.line(),
+        )
         m.open("Frames and input", "Frame pacing")
         assert m.line().rstrip().endswith("on  ⚠ doesn't work with " + text if text else "on"), (ini, m.line())
         assert what in " ".join(m.text().split()), ini
@@ -395,7 +412,10 @@ def card_profiles_are_named_by_their_outputs():
 
 
 def the_card_is_held_while_osu_runs():
-    for take, warning in ((TAKE, ""), ("echo jackd does not give the card away >&2; exit 1", "could not reserve Fake,0: jackd does not")):
+    for take, warning in (
+        (TAKE, ""),
+        ("echo jackd does not give the card away >&2; exit 1", "could not reserve Fake,0: jackd does not"),
+    ):
         m = Launcher(osu="path", picks={"soundcard": "Fake 0"}, take=take)
         m.script("osu!", 'kill -0 "$(cat "$HOME/holder")" 2>/dev/null && echo CARD HELD; echo OSU RAN')
         m.launch()
@@ -463,7 +483,11 @@ def only_the_picked_osu_is_explained():
     m.open("osu! ", "│ osu  ")
     assert re.search(r"patched osu! +⚠ unofficial: scores are not submitted, no pp$", m.line())
     assert m.text().count("not submitted") == 1
-    names = {"patched osu!": "with the latency patches", "lazer-tracking": "ppy's official build, packaged in https://github.com/", "system osu!": "installed on this computer"}
+    names = {
+        "patched osu!": "with the latency patches",
+        "lazer-tracking": "ppy's official build, packaged in https://github.com/",
+        "system osu!": "installed on this computer",
+    }
     for name, text in names.items():
         for _ in range(3):
             if name in m.line():
@@ -525,6 +549,55 @@ def sources():
         assert "◉ " + value.split(" ·")[0] in m.line()
     m.press("esc", "esc")
     assert "patched osu! · osu: branch my-branch" in m.line()
+
+
+def local_clones_need_git():
+    m = Launcher(env={"PATH": "/nonexistent"})
+    m.open("osu! ", "osu source")
+    m.press("enter")
+    for name in ("local branch…", "local files…"):
+        assert re.search(f"{name} +needs git on your system", m.text()), name
+        m.go(name)
+        m.press("enter")
+        assert "osu source: needs git on your system" in m.text()
+
+
+def compositor(home, interfaces):
+    """A Wayland compositor which only tells its interfaces, to one client."""
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(home + "/wayland-9")
+    server.listen()
+
+    def serve():
+        client = server.accept()[0]
+        client.recv(24, socket.MSG_WAITALL)
+        data = b""
+        for number, name in enumerate(interfaces):
+            text = name.encode() + b"\0"
+            text = struct.pack("=I", len(text)) + text.ljust((len(text) + 3) // 4 * 4, b"\0")
+            data += struct.pack("=III", 2, (16 + len(text)) << 16, number) + text + struct.pack("=I", 1)
+        data += struct.pack("=III", 3, 12 << 16, 0)
+        # In pieces, as a socket can give them.
+        for i in range(0, len(data), 7):
+            client.sendall(data[i : i + 7])
+
+    threading.Thread(target=serve, daemon=True).start()
+
+
+def deadline_of_the_compositor():
+    deadline = "xx_presentation_deadline_manager_v1"
+    for interfaces, text in (
+        (["wl_compositor", deadline, "wl_shm"], "✔ the compositor reports its deadline"),
+        (["wl_compositor", "wl_shm"], "⚠ the compositor does not report its deadline"),
+        (None, ""),
+    ):
+        with tempfile.TemporaryDirectory() as runtime:
+            if interfaces:
+                compositor(runtime, interfaces)
+            m = Launcher(env={"XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": "wayland-9"})
+            m.open("Frames and input", "Compositor deadline")
+            assert text in m.text(), text
+            assert text or "report its deadline" not in m.text()
 
 
 def key_delay_warns():
@@ -653,6 +726,7 @@ def sound_with_a_device():
 
 def usb_1_speed_warns():
     for speed, warns in (("12", True), ("480", False), (None, False)):
+
         class Usb(Launcher):
             def start(self):
                 os.makedirs(self.home + "/sound/card8/device")
@@ -847,15 +921,30 @@ def rename_a_profile():
 
 
 def what_is_left_to_build():
-    for nix, text in (("", "✔ ready"), (ONE_DOWNLOAD, "↓ download 271.7 MiB"), (TWO_DOWNLOADS, "↓ download 1.4 GiB"),
-                      (BUILDS % 2 + OSU_BUILD + SMALL_BUILD, r"build osu \(1-2 min\)"),
-                      (BUILDS % 2 + SMALL_BUILD * 2, "a short build")):
+    for nix, text in (
+        ("", "✔ ready"),
+        (ONE_DOWNLOAD, "↓ download 271.7 MiB"),
+        (TWO_DOWNLOADS, "↓ download 1.4 GiB"),
+        (BUILDS % 2 + OSU_BUILD + SMALL_BUILD, r"build osu \(1-2 min\)"),
+        (BUILDS % 2 + SMALL_BUILD * 2, "a short build"),
+    ):
         m = Launcher(nix=nix)
         assert re.search(f"Launch +{text}$", m.text(), re.M), text
         # Also after the help was drawn.
         m.go("Sound")
         m.press("enter", "esc")
         assert re.search(f"Launch +{text}$", m.text(), re.M), text
+
+
+def each_osu_tells_what_is_left_to_build():
+    # Also the ones which are not picked.
+    for osu in ("path", "release", "source"):
+        m = Launcher(osu=osu, nix=ONE_DOWNLOAD)
+        m.open("osu! ", "│ osu ")
+        m.press("enter")
+        m.wait(lambda m=m: "checking" not in m.text())
+        for name in ("lazer-tracking", "patched osu!"):
+            assert re.search(f"[○◉] {name} .*↓ download 271.7 MiB", m.text()), (osu, name)
 
 
 TESTS = [
@@ -865,7 +954,7 @@ TESTS = [
     blue_differs_from_a_new_profile, choices_which_ask_have_a_dot, list_of_choices,
     summary_names_the_mesa_fixes_which_are_off, summary_has_the_buffer_of_the_card, card_profiles_are_named_by_their_outputs,
     settings_of_osu_which_turn_off_the_pacing,
-    sources, undo, key_delay_warns, late_cursor,
+    sources, local_clones_need_git, deadline_of_the_compositor, each_osu_tells_what_is_left_to_build, undo, key_delay_warns, late_cursor,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
     left_and_right, sound_needs_a_device, sound_with_a_device, usb_1_speed_warns, period_of_a_picked_card, sample_rate_of_the_card,

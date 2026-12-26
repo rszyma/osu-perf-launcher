@@ -9,7 +9,7 @@
 stdenv.mkDerivation {
   pname = "osu-perf-card";
   version = "0.1.0";
-  src = ./card.c;
+  src = ../card/card.c;
   dontUnpack = true;
   strictDeps = true;
   nativeBuildInputs = [ pkg-config ];

@@ -16,8 +16,8 @@ You can get most of the gains with the official osu!, with pp and scoreboards.
 |---|---|---|---|
 | [**Late compositing**](https://github.com/rszyma/niri/tree/max-render-time%2Badaptive) (patched niri) | draws the desktop just before each refresh, not a full refresh early. [Some other compositors](compositor.md#other-compositors) do this too | about 15 ms less input lag at 60 Hz, 4 ms at 180 Hz, than with niri without the patches | start the launcher in the [patched compositor](compositor.md) |
 | [**Exclusive ALSA**](https://github.com/rszyma/alsaforce) | osu! plays directly on the sound card with a small buffer, without the sound server of the desktop ([PipeWire](https://pipewire.org/)) | hit sounds up to 20 ms sooner, about 14 ms with the [default buffer of the launcher](getting-started.md) | pick your sound card in the launcher. Other programs cannot use the card while you play |
-| [**Stutter fix**](../nix/pkgs/mesa-with-fix/egl-wayland-trim-buffers-by-time.patch) (patched Mesa) | keeps spare frame buffers. Stock Mesa frees them all the time, and each new one can cost a frame | fewer dropped frames in fullscreen on AMD GPUs | "Patched Mesa" in the launcher |
-| [**Direct scanout fix**](../nix/pkgs/mesa-with-fix/radeonsi-no-undisplayable-dcc-for-scanout.patch) (patched Mesa) | lets the display read the frames of osu! directly, without an extra copy by the compositor | less GPU work per frame, on some AMD integrated GPUs | "Patched Mesa" in the launcher |
+| [**Stutter fix**](../nix/mesa-with-fix/egl-wayland-trim-buffers-by-time.patch) (patched Mesa) | keeps spare frame buffers. Stock Mesa frees them all the time, and each new one can cost a frame | fewer dropped frames in fullscreen on AMD GPUs | "Patched Mesa" in the launcher |
+| [**Direct scanout fix**](../nix/mesa-with-fix/radeonsi-no-undisplayable-dcc-for-scanout.patch) (patched Mesa) | lets the display read the frames of osu! directly, without an extra copy by the compositor | less GPU work per frame, on some AMD integrated GPUs | "Patched Mesa" in the launcher |
 
 ## Needs the patched osu! (no scores, no pp)
 

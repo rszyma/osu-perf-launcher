@@ -4,14 +4,14 @@ rustPlatform.buildRustPackage {
   pname = "osu-perf-live";
   version = "0.1.0";
   src = lib.fileset.toSource {
-    root = ./.;
+    root = ../live;
     fileset = lib.fileset.unions [
-      ./Cargo.toml
-      ./Cargo.lock
-      ./src
-      ./examples
+      ../live/Cargo.toml
+      ../live/Cargo.lock
+      ../live/src
+      ../live/examples
     ];
   };
-  cargoLock.lockFile = ./Cargo.lock;
+  cargoLock.lockFile = ../live/Cargo.lock;
   meta.mainProgram = "osu-perf-live";
 }

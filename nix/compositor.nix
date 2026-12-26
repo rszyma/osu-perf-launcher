@@ -29,7 +29,7 @@ let
     text = ''
       OSU_PERF=${lib.getExe osu-perf}
     ''
-    + builtins.readFile ./session.sh;
+    + builtins.readFile ../compositor/session.sh;
   };
 in
 writeShellApplication {
@@ -48,9 +48,9 @@ writeShellApplication {
   text = ''
     GLIBC=${glibc.version}
     GCC=${stdenv.cc.cc.version}
-    NIRI_KDL=${./niri.kdl}
+    NIRI_KDL=${../compositor/niri.kdl}
     SELF_FLAKE=${lib.escapeShellArg flake}
     SESSION=${lib.getExe session}
   ''
-  + builtins.readFile ./compositor.sh;
+  + builtins.readFile ../compositor/compositor.sh;
 }

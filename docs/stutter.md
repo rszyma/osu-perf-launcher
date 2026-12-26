@@ -40,7 +40,7 @@ The first `--live` compiles the live view, which takes a bigger download.
 **No Nix?** The doctor also runs as a plain script, on any Linux distribution with Python. Only `--live` and `--watch-sound` need Nix:
 
 ```console
-curl -fLO https://raw.githubusercontent.com/rszyma/osu-perf-launcher/main/nix/pkgs/osu-perf/doctor.py
+curl -fLO https://raw.githubusercontent.com/rszyma/osu-perf-launcher/main/doctor/doctor.py
 python3 doctor.py
 ```
 

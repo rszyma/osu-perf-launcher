@@ -61,7 +61,7 @@
         lib.mapAttrs' (
           name: args:
           lib.nameValuePair "mesa-fix-${name}" (
-            pkgs.callPackage ./nix/pkgs/mesa-with-fix/package.nix ({ inherit mesa; } // args)
+            pkgs.callPackage ./nix/mesa-with-fix/package.nix ({ inherit mesa; } // args)
           )
         ) fixes;
       launcherFor = system: rec {
@@ -70,7 +70,7 @@
         # The launcher: picks how to build osu and its latency settings on one screen, then
         # builds osu from the parts below (with the system's nix) and runs it.
         # `osu-perf doctor` checks the system and a running osu instead.
-        osu-perf = inputs.nixpkgs.legacyPackages.${system}.callPackage ./nix/pkgs/osu-perf/package.nix {
+        osu-perf = inputs.nixpkgs.legacyPackages.${system}.callPackage ./nix/osu-perf.nix {
           inherit (inputs.alsaforce.packages.${system}) alsaforce;
           flake = "path:${self}";
           inherit lockedVersions;
@@ -89,7 +89,7 @@
         launcherFor system
         // {
           # The launcher in the patched niri, to run from a TTY console. niri compiles in some minutes.
-          tty = pkgs.callPackage ./nix/pkgs/osu-perf-compositor/package.nix {
+          tty = pkgs.callPackage ./nix/compositor.nix {
             inherit (inputs.niri.packages.${system}) niri;
             inherit (self.packages.${system}) osu-perf;
             flake = "path:${self}";
@@ -97,7 +97,7 @@
 
           # osu!lazer built from the osu and osu-framework branches with the latency patches.
           # No online functionality due to build from source. Compiles in 1-2 minutes.
-          osu-source = pkgs.callPackage ./nix/pkgs/osu-lazer-source-patched/package.nix {
+          osu-source = pkgs.callPackage ./nix/osu-lazer-source-patched/package.nix {
             osuSrc = inputs.osu-with-patches;
             osuFrameworkSrc = inputs.osu-framework-with-patches;
           };
@@ -124,10 +124,10 @@
 
         # The checks of the doctor on made-up systems, and that the packaged one starts.
         doctor = pkgs.runCommand "osu-perf-doctor-test" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-          python3 -B ${./tests/doctor.py} ${./nix/pkgs/osu-perf/doctor.py}
+          python3 -B ${./tests/doctor.py} ${./doctor/doctor.py}
           ${self.packages.${system}.doctor}/bin/osu-perf-doctor --json >$out
           python3 -m json.tool $out
-          ! python3 -B ${./nix/pkgs/osu-perf/doctor.py} --live 2>error
+          ! python3 -B ${./doctor/doctor.py} --live 2>error
           grep -q 'needs programs which come with Nix' error
         '';
 

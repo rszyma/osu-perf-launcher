@@ -1,6 +1,6 @@
 """Tests the checks of the doctor on made-up systems.
 
-Run it with `nix flake check`, or alone with `python3 tests/doctor.py nix/pkgs/osu-perf/doctor.py`.
+Run it with `nix flake check`, or alone with `python3 tests/doctor.py doctor/doctor.py`.
 """
 
 import gzip

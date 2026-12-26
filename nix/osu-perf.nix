@@ -5,17 +5,13 @@
 {
   lib,
   callPackage,
+  runCommand,
   writeShellApplication,
   makeDesktopItem,
   symlinkJoin,
-  coreutils, # realpath, mktemp, chmod --reference, sort
-  gitMinimal, # branches of local clones
   gum,
   gzip,
-  jq,
-  psmisc, # fuser
   python3Minimal,
-  wayland-utils, # wayland-info
   xdg-terminal-exec,
   alsaforce,
   # The flake that builds osu, and has the bpftrace and the live view for the doctor. By default
@@ -25,8 +21,8 @@
   lockedVersions ? null,
 }:
 let
-  live = callPackage ./live/package.nix { };
-  card = callPackage ./card/package.nix { };
+  live = callPackage ./live.nix { };
+  card = callPackage ./card.nix { };
 
   # Starts doctor.py, which finds the bpftrace scripts next to it.
   doctor = writeShellApplication {
@@ -37,38 +33,41 @@ let
       export OSU_PERF_FLAKE=${lib.escapeShellArg flake}
       exec ${lib.getExe python3Minimal} -I ${
         lib.fileset.toSource {
-          root = ./.;
+          root = ../doctor;
           fileset = lib.fileset.unions [
-            ./doctor.py
-            ./watch.bt
-            ./watch-amdgpu.bt
-            ./watch-sound.bt
+            ../doctor/doctor.py
+            ../doctor/watch.bt
+            ../doctor/watch-amdgpu.bt
+            ../doctor/watch-sound.bt
           ];
         }
       }/doctor.py "$@"
     '';
   };
 
-  # nix comes from the system: it needs the system's config and daemon.
+  # Compiled, as Python cannot keep the compiled files in the store, and the launcher starts slower
+  # without them.
+  launcherCode = runCommand "osu-perf-launcher" { nativeBuildInputs = [ python3Minimal ]; } ''
+    mkdir $out
+    cp ${../launcher}/*.py $out
+    python3 -m compileall -q --invalidation-mode unchecked-hash $out
+  '';
+
+  # nix comes from the system: it needs the system's config and daemon. So does git, which only local
+  # clones need.
   launcher = writeShellApplication {
     name = "osu-perf";
-    runtimeInputs = [
-      coreutils
-      gitMinimal
-      gum
-      jq
-      psmisc
-      wayland-utils
-    ];
+    runtimeInputs = [ gum ];
     text = ''
-      ALSAFORCE=${lib.getExe alsaforce}
-      CARD_TOOL=${lib.getExe card}
-      DOCTOR=${lib.getExe doctor}
-      SELF_FLAKE=${lib.escapeShellArg flake}
-      LOCKED_GLIBC=${lib.escapeShellArg (lockedVersions.glibc or "")}
-      LOCKED_GCC=${lib.escapeShellArg (lockedVersions.gcc or "")}
-    ''
-    + builtins.readFile ./launcher.sh;
+      export ALSAFORCE=${lib.getExe alsaforce}
+      export BASH_PROGRAM="$BASH"
+      export CARD_TOOL=${lib.getExe card}
+      export DOCTOR=${lib.getExe doctor}
+      export SELF_FLAKE=${lib.escapeShellArg flake}
+      export LOCKED_GLIBC=${lib.escapeShellArg (lockedVersions.glibc or "")}
+      export LOCKED_GCC=${lib.escapeShellArg (lockedVersions.gcc or "")}
+      exec ${lib.getExe python3Minimal} -I ${launcherCode} "$@"
+    '';
   };
 
   # Opens the launcher in the default terminal (xdg-terminal-exec), not in the one which the
