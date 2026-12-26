@@ -3,7 +3,7 @@
 use crate::input::{Check, Clocks};
 use crate::session::{
     Cause, CauseSummary, DRAWS, Frame, GPU, Histogram, LateReason, NIRI, RENDERS, STEPS, Second,
-    Session, Summary, UPDATES, WAITS_FOR_NIRI, WAITS_FOR_SCREEN,
+    Session, Summary, UPDATES, WAITS_FOR_NIRI, WAITS_FOR_SCREEN, at_least,
 };
 use crate::text::{self, BLOCK, BOLD, Color, DIM, Line, PLAIN, Style, color};
 
@@ -1618,7 +1618,11 @@ impl View<'_> {
             }
             text += &match sound.ran_out {
                 0 => format!("at least {:.2} ms left", sound.left),
-                n => format!("cut out {}, which can crackle", plural(n, "time")),
+                n => format!(
+                    "cut out {}{}, which can crackle",
+                    at_least(n),
+                    plural(n, "time")
+                ),
             };
             items.push(("sound", text, sound.ran_out > 0));
         }

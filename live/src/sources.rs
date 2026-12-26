@@ -133,7 +133,11 @@ pub fn sample_clocks(focused: Arc<AtomicBool>, events: Sender<Event>) {
         let mut pid = None;
         let mut sound = SoundProbe::default();
         for shift in (0..8).cycle() {
-            thread::sleep(Duration::from_millis(1000 + 3 * shift));
+            for _ in 0..20 {
+                thread::sleep(Duration::from_millis(50));
+                sound.watch();
+            }
+            thread::sleep(Duration::from_millis(3 * shift));
             if !focused.load(Ordering::Relaxed) {
                 sound = SoundProbe::default();
                 continue;
@@ -211,8 +215,20 @@ fn read_clocks(pid: Option<u32>, gpu: Option<&Path>) -> Clocks {
 /// Follows the sound card which plays.
 #[derive(Default)]
 struct SoundProbe {
-    /// The card and device of the last sample, and when their sound started.
-    last: Option<(u32, u32, String)>,
+    playing: Option<Playing>,
+    /// How often the sound started again since the last sample.
+    cuts: u32,
+    /// The least that was left since then.
+    left: Option<i64>,
+}
+
+/// A device which plays, or is about to.
+struct Playing {
+    sound: SoundBuffer,
+    status: PathBuf,
+    /// When the sound started, or when it stopped if it does not run.
+    started: String,
+    state: String,
 }
 
 impl SoundProbe {
@@ -223,27 +239,72 @@ impl SoundProbe {
         root: &Path,
         is_game: impl Fn(u32, u32, u32) -> bool,
     ) -> Option<SoundBuffer> {
+        self.watch();
         let mut playing = playing_devices(root, is_game);
+        // After the sound cut out, osu! prepares the card before it plays again. When the sound server
+        // prepares one, it has nothing to play.
+        let same = |now: &Playing| {
+            let last = self.playing.as_ref();
+            last.is_some_and(|last| last.status == now.status)
+        };
+        playing.retain(|now| now.state != "PREPARED" || same(now) && !now.sound.shared);
         // Without an own card, osu! plays through the sound server.
-        playing.sort_by_key(|(sound, _)| (sound.shared, sound.card, sound.device));
-        let Some((mut sound, started)) = playing.into_iter().next() else {
-            self.last = None;
+        playing.sort_by_key(|now| (now.sound.shared, now.sound.card, now.sound.device));
+        let Some(mut now) = playing.into_iter().next() else {
+            *self = SoundProbe::default();
             return None;
         };
-        let now = (sound.card, sound.device, started);
-        let last = self.last.replace(now.clone())?;
-        if (last.0, last.1) != (now.0, now.1) {
+        if !same(&now) {
+            *self = SoundProbe {
+                playing: Some(now),
+                ..SoundProbe::default()
+            };
             return None;
         }
-        sound.restarted = last.2 != now.2;
+        if let Some(last) = &self.playing {
+            now.started.clone_from(&last.started);
+        }
+        let mut sound = now.sound.clone();
+        sound.cuts = std::mem::take(&mut self.cuts);
+        sound.left = self.left.take().unwrap_or(sound.buffer.into());
+        self.playing = Some(now);
         Some(sound)
+    }
+
+    /// Counts when the sound started again. It can cut out many times per second, so this runs more
+    /// often than the samples.
+    fn watch(&mut self) {
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        let Some(status) = read(&playing.status) else {
+            return;
+        };
+        // After a cut, the time is first the one of the stop. The cut counts when it plays again.
+        if field(&status, "state").as_deref() != Some("RUNNING") {
+            return;
+        }
+        if let Some(started) = field(&status, "trigger_time")
+            && started != playing.started
+        {
+            self.cuts += 1;
+            playing.started = started;
+        }
+        if let Some(free) = field(&status, "avail_max").and_then(|free| free.parse::<i64>().ok()) {
+            let left = i64::from(playing.sound.buffer) - free;
+            self.left = Some(self.left.map_or(left, |least| least.min(left)));
+        }
     }
 }
 
-fn playing_devices(
-    root: &Path,
-    is_game: impl Fn(u32, u32, u32) -> bool,
-) -> Vec<(SoundBuffer, String)> {
+fn field(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (field, value) = line.split_once(':')?;
+        (field.trim() == name).then(|| value.trim().to_owned())
+    })
+}
+
+fn playing_devices(root: &Path, is_game: impl Fn(u32, u32, u32) -> bool) -> Vec<Playing> {
     // There are also links to the cards, with their names.
     let numbered = |dir: &Path, before: &str, after: &str| -> Vec<(u32, PathBuf)> {
         let entries = fs::read_dir(dir).into_iter().flatten().flatten();
@@ -255,30 +316,20 @@ fn playing_devices(
             })
             .collect()
     };
+    let number = |text: &str, name: &str| -> Option<u32> {
+        field(text, name)?.split(' ').next()?.parse().ok()
+    };
     let mut playing = Vec::new();
     for (card, path) in numbered(root, "card", "") {
         for (device, path) in numbered(&path, "pcm", "p") {
             for (_, path) in numbered(&path, "sub", "") {
-                let (Some(status), Some(params)) =
-                    (read(&path.join("status")), read(&path.join("hw_params")))
-                else {
-                    continue;
-                };
-                let field = |text: &str, name: &str| {
-                    text.lines().find_map(|line| {
-                        let (field, value) = line.split_once(':')?;
-                        (field.trim() == name).then(|| value.trim().to_owned())
-                    })
-                };
-                let number = |text: &str, name: &str| -> Option<u32> {
-                    field(text, name)?.split(' ').next()?.parse().ok()
-                };
-                if !matches!(field(&status, "state").as_deref(), Some("RUNNING" | "XRUN")) {
-                    continue;
-                }
-                let sound = || {
-                    let buffer = number(&params, "buffer_size")?;
-                    let free: i64 = field(&status, "avail_max")?.parse().ok()?;
+                let device = || {
+                    let status = read(&path.join("status"))?;
+                    let params = read(&path.join("hw_params"))?;
+                    let state = field(&status, "state")?;
+                    if !matches!(&state[..], "RUNNING" | "XRUN" | "PREPARED") {
+                        return None;
+                    }
                     let thread = number(&status, "owner_pid").unwrap_or(0);
                     let sound = SoundBuffer {
                         card,
@@ -286,13 +337,17 @@ fn playing_devices(
                         shared: !is_game(card, device, thread),
                         rate: number(&params, "rate")?,
                         period: number(&params, "period_size")?,
-                        buffer,
-                        left: i64::from(buffer) - free,
-                        restarted: false,
+                        buffer: number(&params, "buffer_size")?,
+                        ..SoundBuffer::default()
                     };
-                    Some((sound, field(&status, "trigger_time")?))
+                    Some(Playing {
+                        sound,
+                        status: path.join("status"),
+                        started: field(&status, "trigger_time")?,
+                        state,
+                    })
                 };
-                playing.extend(sound());
+                playing.extend(device());
             }
         }
     }
@@ -521,7 +576,8 @@ mod tests {
             fs::write(sub.join("status"), status).unwrap();
         };
         let mut probe = SoundProbe::default();
-        let mut sample = || probe.sample(&root, |_, _, thread| thread == 7);
+        let probe = std::cell::RefCell::new(&mut probe);
+        let sample = || probe.borrow_mut().sample(&root, |_, _, thread| thread == 7);
         assert_eq!(sample(), None);
 
         fs::create_dir_all(root.join("card1/pcm3p/sub0")).unwrap();
@@ -541,8 +597,27 @@ mod tests {
         assert!(sample().unwrap().ran_out());
         assert!(!sample().unwrap().ran_out());
 
+        // It cuts out again, and a sample is from before it plays again.
+        for state in ["XRUN", "PREPARED"] {
+            play("card1/pcm0p", state, 7, "10.1", 128);
+            assert!(!sample().unwrap().ran_out());
+        }
+        play("card1/pcm0p", "RUNNING", 7, "10.2", 88);
+        assert_eq!(sample().unwrap().cut_outs(), 1);
+        assert!(!sample().unwrap().ran_out());
+
+        // Several times between two samples.
+        for started in ["11.1", "11.2", "11.2", "11.3"] {
+            play("card1/pcm0p", "RUNNING", 7, started, 128);
+            probe.borrow_mut().watch();
+        }
+        play("card1/pcm0p", "RUNNING", 7, "11.3", 88);
+        let sound = sample().unwrap();
+        assert_eq!((sound.cut_outs(), sound.left), (3, 0));
+        assert_eq!(sample().unwrap().cut_outs(), 0);
+
         // Now the sound server plays, on another card.
-        play("card1/pcm0p", "PREPARED", 7, "9.9", 0);
+        play("card1/pcm0p", "SETUP", 7, "10.2", 0);
         assert_eq!(sample(), None);
         assert!(sample().unwrap().shared);
         fs::remove_dir_all(&root).unwrap();

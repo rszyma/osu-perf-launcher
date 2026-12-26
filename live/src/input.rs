@@ -164,7 +164,10 @@ pub struct SoundBuffer {
     pub buffer: u32,
     /// The least that was left in it since the sample before.
     pub left: i64,
-    /// Whether the sound stopped since then, normally because nothing was left.
+    /// How often the sound started again since then, normally because nothing was left. It can be more
+    /// often, as this is only looked up some times per second.
+    pub cuts: u32,
+    /// Whether it did, in recordings from before they were counted.
     pub restarted: bool,
 }
 
@@ -174,7 +177,12 @@ impl SoundBuffer {
     }
 
     pub fn ran_out(&self) -> bool {
-        self.restarted || self.left <= 0
+        self.cut_outs() > 0
+    }
+
+    /// How often the sound cut out, at least.
+    pub fn cut_outs(&self) -> u32 {
+        self.cuts.max(u32::from(self.restarted || self.left <= 0))
     }
 }
 

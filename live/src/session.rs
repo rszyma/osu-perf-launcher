@@ -454,6 +454,11 @@ impl WallClock {
     }
 }
 
+/// Before the number of times the sound cut out: when it does all the time, some are missed.
+pub fn at_least(cuts: u32) -> &'static str {
+    if cuts < 10 { "" } else { "at least " }
+}
+
 /// The sound buffer in all samples.
 #[derive(Debug, Clone, Default)]
 pub struct SoundSummary {
@@ -461,7 +466,7 @@ pub struct SoundSummary {
     pub buffer: SoundBuffer,
     /// The least that was left, in milliseconds.
     pub left: f32,
-    /// In how many samples it had run out. They are a second apart, so more often within one counts once.
+    /// How often it ran out, at least.
     pub ran_out: u32,
 }
 
@@ -767,7 +772,7 @@ impl Session {
                     ..SoundSummary::default()
                 });
                 summary.left = summary.left.min(left);
-                summary.ran_out += u32::from(sound.ran_out());
+                summary.ran_out += sound.cut_outs();
                 summary.buffer = sound.clone();
             }
             summary
@@ -791,7 +796,8 @@ impl Session {
                 sound.left
             ),
             n => format!(
-                "the sound cut out {}{place}, which can crackle: {whose} of {size:.2} ms ran empty",
+                "the sound cut out {}{}{place}, which can crackle: {whose} of {size:.2} ms ran empty",
+                at_least(n),
                 plural(n, "time")
             ),
         };
@@ -1768,6 +1774,10 @@ mod tests {
         let crackles = recording.replacen("\"restarted\":false", "\"restarted\":true", 3);
         let crackles = crackles.replacen("\"restarted\":true", "\"restarted\":false", 1);
         assert_eq!(play(&crackles).sound().unwrap().ran_out, 2);
+        let crackles = recording.replace("\"restarted\":false", "\"cuts\":15");
+        let (_, status, detail) = &results(&crackles)[1];
+        assert_eq!(status, "warn");
+        assert!(detail.contains("cut out at least "), "{detail}");
         assert_eq!(results(&crackles)[1].1, "warn");
 
         // osu! does not measure them without its log.
