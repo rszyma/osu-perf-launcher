@@ -317,13 +317,15 @@ class Screen:
         return not problems
 
     def close(self):
-        """Closes the innermost thing which is open."""
+        """Closes the innermost thing which is open. With nothing open, goes to Launch."""
         if self.naming:
             self.at, self.naming = choice(self.naming), ""
         elif self.open:
             self.at, self.open = self.open, ""
         elif self.page:
             self.at, self.page = f"page:{self.page}", ""
+        elif self.at != "launch":
+            self.at = "launch"
         else:
             # Esc is easy to press once too often on the way back from a list.
             self.status = "Ctrl+Q quits"

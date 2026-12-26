@@ -947,6 +947,22 @@ def each_osu_tells_what_is_left_to_build():
             assert re.search(f"[○◉] {name} .*↓ download 271.7 MiB", m.text()), (osu, name)
 
 
+def esc_goes_back_to_launch():
+    m = Launcher()
+    m.open("Sound", "ALSA device")
+    m.press("enter", "esc")
+    assert "ALSA device" in m.line()
+    m.press("esc")
+    assert "› Sound" in m.line()
+    m.press("esc")
+    assert "› Launch  " in m.line() and "Ctrl+Q quits" not in m.text()
+    m.press("esc")
+    assert "› Launch  " in m.line() and "Ctrl+Q quits" in m.text()
+    m.go("Launch with live view")
+    m.press("esc")
+    assert "› Launch  " in m.line()
+
+
 TESTS = [
     launch_saves_and_quit_does_not, ctrl_s_saves, layout, only_the_name_is_highlighted,
     no_gray_values_osu, no_gray_values_graphics, no_gray_values_sound, no_gray_values_input,
@@ -957,7 +973,7 @@ TESTS = [
     sources, local_clones_need_git, deadline_of_the_compositor, each_osu_tells_what_is_left_to_build, undo, key_delay_warns, late_cursor,
     list_of_an_unused_setting_closes,
     only_the_picked_osu_is_explained, system_osu_is_missing,
-    left_and_right, sound_needs_a_device, sound_with_a_device, usb_1_speed_warns, period_of_a_picked_card, sample_rate_of_the_card,
+    left_and_right, esc_goes_back_to_launch, sound_needs_a_device, sound_with_a_device, usb_1_speed_warns, period_of_a_picked_card, sample_rate_of_the_card,
     profiles, notes_of_the_profiles, notes_leave_out_what_all_profiles_have,
     rename_a_profile, what_is_left_to_build, the_card_is_held_while_osu_runs, the_card_profile_needs_the_tools_of_pipewire,
 ]  # fmt: skip
