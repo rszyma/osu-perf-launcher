@@ -241,7 +241,17 @@ class DoctorTest(unittest.TestCase):
         self.check({**OSU, f"{PID}/maps": "/lib/libgamemodeauto.so.0"}, "osu Gamemode", "ok")
 
     def test_programs(self):
-        self.check({**SYSTEM, **process(50, ".gammastep-wrap")}, "Night light", "info", "gammastep runs")
+        self.check(
+            {**SYSTEM, **process(50, ".gammastep-wrap")},
+            "Night light",
+            "warn",
+            "every 5 seconds",
+            "switch to wlsunset",
+            "/home/player/.config/gamemode.ini:\n[custom]\nstart=",
+            "pkill -USR1 gammastep\nend=",
+        )
+        self.check({**SYSTEM, **process(50, "redshift")}, "Night light", "warn", "play: pkill redshift", "[custom]")
+        self.check({**SYSTEM, **process(50, "wlsunset")}, "Night light", "info", "wlsunset runs")
         self.check({**SYSTEM, **process(50, "rtkit-daemon")}, "Priority limits", "info", "rtkit runs")
 
     def test_niri(self):

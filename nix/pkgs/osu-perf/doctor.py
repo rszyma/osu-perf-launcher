@@ -169,12 +169,15 @@ class Thread:
         return f"{self.sched}, slice {self.slice_ns / 1e6:.2f} ms"
 
 
+def gamemode_user_ini():
+    return f"{os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')}/gamemode.ini"
+
+
 class Gamemode:
     """The config of gamemode, as gamemode reads it."""
 
     def __init__(self, program):
-        config_dir = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-        self.user_ini = f"{config_dir}/gamemode.ini"
+        self.user_ini = gamemode_user_ini()
         # Later files override earlier ones: the package's, the system's, the user's, and the one in
         # the directory of gamemoded, which is the home directory under systemd.
         files = ["/etc/gamemode.ini", self.user_ini, os.path.expanduser("~/gamemode.ini")]
@@ -704,6 +707,24 @@ def night_light(facts):
         tint = find(r"^(gammastep|redshift|wlsunset|hyprsunset|sunsetr)$", name)
         tint = tint or find(r"^\.(gammastep|redshift)-wrap", name)
         if tint:
+            # These two set the gamma of the screen again every 5 s, also when the color stays the same.
+            # The others set it only when it changes. Redshift goes on while it is paused.
+            if tint in ("gammastep", "redshift"):
+                # On NixOS, gamemode runs its scripts without pkill in $PATH.
+                pkill = shutil.which("pkill") or "pkill"
+                hint = "on Wayland, switch to wlsunset, which sets them only when they change\n"
+                if tint == "gammastep":
+                    hint += "or pause it while you play: pkill -USR1 gammastep (the same command turns it on again)\n"
+                    script = f"start={pkill} -USR1 gammastep\nend={pkill} -USR1 gammastep"
+                else:
+                    hint += "or stop it while you play: pkill redshift (start it again afterwards)\n"
+                    script = f"start={pkill} redshift"
+                hint += f"Gamemode can do that when osu starts. Add to {gamemode_user_ini()}:\n[custom]\n{script}"
+                return warn(
+                    f"{tint} runs. It sets the colors of the screen again every 5 seconds, which makes osu stutter "
+                    "on some systems.\nIt can also stop direct scanout, so the compositor draws each frame of osu again",
+                    hint,
+                )
             return info(
                 f"{tint} runs. On some systems, it stops direct scanout, so the compositor draws each frame of osu again",
                 f"if `osu-perf doctor --live` shows no direct scanout, stop {tint} while you play",
