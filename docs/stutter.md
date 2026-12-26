@@ -37,6 +37,13 @@ nix run github:rszyma/osu-perf-launcher#doctor -- --live
 
 The first `--live` compiles the live view, which takes a bigger download.
 
+**No Nix?** The doctor also runs as a plain script, on any Linux distribution with Python. Only `--live` and `--watch-sound` need Nix:
+
+```console
+curl -fLO https://raw.githubusercontent.com/rszyma/osu-perf-launcher/main/nix/pkgs/osu-perf/doctor.py
+python3 doctor.py
+```
+
 ![The doctor, with its checks of the system and of osu!](../images/doctor.png)
 
 "Launch with live view" in the menu of the launcher starts osu! together with the live view.

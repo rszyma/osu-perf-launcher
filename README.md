@@ -36,7 +36,7 @@ The patched osu! draws only the 60 that you see, each one just before the displa
 
 ### Tools in every configuration
 
-- **The doctor.** It runs more than 20 checks on your system and osu!, tells you what matters for low latency on Linux, and suggests fixes. [What it checks](docs/stutter.md)
+- **The doctor.** It runs more than 20 checks on your system and osu!, tells you what matters for low latency on Linux, and suggests fixes. It also runs [without Nix](docs/stutter.md). [What it checks](docs/stutter.md)
 - **Exclusive ALSA.** osu! plays straight to your sound card, without the sound server of the desktop, with [alsaforce](https://github.com/rszyma/alsaforce), so hit sounds come up to 20 ms sooner. Other programs cannot use that sound card while you play.
 - **A patched graphics driver (Mesa),** for fewer dropped frames in fullscreen on AMD GPUs. It is off by default, and takes 5 to 20 minutes to compile.
 

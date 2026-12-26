@@ -122,6 +122,15 @@
               python3 ${./tests/menu.py} ${self.packages.${system}.osu-perf}/bin/osu-perf | tee $out
             '';
 
+        # The checks of the doctor on made-up systems, and that the packaged one starts.
+        doctor = pkgs.runCommand "osu-perf-doctor-test" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          python3 -B ${./tests/doctor.py} ${./nix/pkgs/osu-perf/doctor.py}
+          ${self.packages.${system}.doctor}/bin/osu-perf-doctor --json >$out
+          python3 -m json.tool $out
+          ! python3 -B ${./nix/pkgs/osu-perf/doctor.py} --live 2>error
+          grep -q 'needs programs which come with Nix' error
+        '';
+
         # In a VM with an emulated sound card.
         card = pkgs.testers.runNixOSTest (
           import ./tests/card.nix { inherit (self.packages.${system}) osu-perf; }

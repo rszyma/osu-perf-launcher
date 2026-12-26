@@ -8,16 +8,13 @@
   writeShellApplication,
   makeDesktopItem,
   symlinkJoin,
-  stdenv,
   coreutils, # realpath, mktemp, chmod --reference, sort
-  gawk,
   gitMinimal, # branches of local clones
-  gnugrep,
-  gnused,
   gum,
-  gzip, # zcat
+  gzip,
   jq,
   psmisc, # fuser
+  python3Minimal,
   wayland-utils, # wayland-info
   xdg-terminal-exec,
   alsaforce,
@@ -31,24 +28,25 @@ let
   live = callPackage ./live/package.nix { };
   card = callPackage ./card/package.nix { };
 
+  # Starts doctor.py, which finds the bpftrace scripts next to it.
   doctor = writeShellApplication {
     name = "osu-perf-doctor";
-    runtimeInputs = [
-      coreutils
-      gawk
-      gnugrep
-      gnused
-      gzip
-    ];
+    runtimeInputs = [ gzip ]; # for /proc/config.gz
     text = ''
-      # Shows only the frames of the patched osu, which is built for x86_64.
-      HAS_LIVE=${lib.optionalString stdenv.hostPlatform.isx86_64 "1"}
-      SELF_FLAKE=${lib.escapeShellArg flake}
-      WATCH_BT=${./watch.bt}
-      WATCH_AMDGPU_BT=${./watch-amdgpu.bt}
-      WATCH_SOUND_BT=${./watch-sound.bt}
-    ''
-    + builtins.readFile ./doctor.sh;
+      export OSU_PERF_DOCTOR="$0"
+      export OSU_PERF_FLAKE=${lib.escapeShellArg flake}
+      exec ${lib.getExe python3Minimal} -I ${
+        lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./doctor.py
+            ./watch.bt
+            ./watch-amdgpu.bt
+            ./watch-sound.bt
+          ];
+        }
+      }/doctor.py "$@"
+    '';
   };
 
   # nix comes from the system: it needs the system's config and daemon.
